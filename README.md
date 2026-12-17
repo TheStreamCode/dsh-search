@@ -18,7 +18,7 @@ A small, free-first web search plugin for DeepSeek Harness. It replaces the form
 
 | Tool | Purpose | Source |
 | --- | --- | --- |
-| `quick_search` | Web search limited to `day`, `week`, `month`, or `year` where the engine supports it | Same search runtime |
+| `quick_search` | Web search limited to `day`, `week`, `month`, or `year` where the engine supports it; returns 5 sources by default (max 10) | Same search runtime |
 | `weather` | Current conditions and 1-7 day forecast for a place name | Open-Meteo (keyless) |
 | `scholar` | List papers citing a work, or works it references | OpenAlex (keyless) |
 
@@ -39,6 +39,7 @@ Select the provider once from DSH's Web search settings (`web.searchProvider: qu
 ## Limits
 
 - Keyless engines parse HTML and can rate-limit or change markup; the keyed engines are more reliable when their keys are available.
+- Each engine request times out after 8 seconds so a slow engine leaves room for fallback inside DSH's 30-second search deadline.
 - Bing and DuckDuckGo may ignore recency in some regions or return fewer results.
 - Citation coverage depends on OpenAlex; references and citing papers are bounded to the requested limit.
 - Weather data is provided as-is by Open-Meteo.

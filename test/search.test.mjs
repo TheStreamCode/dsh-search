@@ -57,6 +57,8 @@ assert.equal(bingParsed[0].title, 'Bing Result')
 assert.equal(bingParsed[0].snippet, 'Snippet & more')
 assert.equal(engines.looksRelevant('docker network', [{ title: 'Docker networking guide', url: 'https://x.example', snippet: '' }]), true)
 assert.equal(engines.looksRelevant('docker network', [{ title: 'Recipe', url: 'https://x.example', snippet: 'cooking' }]), false)
+assert.equal(engines.parseBing(bingHtml.replace('https://www.bing.com/ck/a', '/ck/a'))[0].url, bingTarget)
+assert.equal(engines.finalizeSources([{ url: 'https://example.com/a#part' }, { url: 'https://example.com/a' }], 5).sources.length, 1)
 
 // ---- keyed engines direct ----
 let captured = null
@@ -131,6 +133,57 @@ mockFetch((url) => html('bad gateway', 502))
 const broken = search.createSearchRuntime({ get: () => undefined, logger: { warn() {} } }, { engines: ['ddg'], cacheTtlSeconds: 0 })
 await assert.rejects(() => broken.search('will fail', {}), /search failed \(ddg: DuckDuckGo API error \(HTTP 502\)\)/)
 
+// a keyed 401 cools that engine down; the next query falls back without calling it
+process.env.EXA_API_KEY = 'broken-key'
+fetchLog.length = 0
+mockFetch((url) => {
+  fetchLog.push(url.hostname + url.pathname)
+  if (url.hostname === 'api.exa.ai') return json({ error: 'invalid key' }, 401)
+  if (url.hostname === 'lite.duckduckgo.com') return html('rate limited', 429)
+  if (url.hostname === 'www.bing.com') return html(bingHtml)
+  throw new Error('unexpected ' + url)
+})
+const keyedRuntime = search.createSearchRuntime({ get: () => undefined, logger: { warn() {} } }, { engines: ['exa', 'ddg', 'bing'], cacheTtlSeconds: 0 })
+const fallback = await keyedRuntime.search('bing result', { maxResults: 4 })
+assert.equal(fallback.sources[0].url, bingTarget)
+assert.equal(fetchLog.filter((line) => line.startsWith('api.exa.ai')).length, 1)
+assert.equal(fetchLog.filter((line) => line.startsWith('lite.duckduckgo.com')).length, 2)
+fetchLog.length = 0
+await keyedRuntime.search('bing result again', { maxResults: 4 })
+assert.equal(fetchLog.some((line) => line.startsWith('api.exa.ai')), false, 'exa should be cooling down')
+assert.equal(fetchLog.some((line) => line.startsWith('lite.duckduckgo.com')), false, 'ddg should be cooling down')
+assert.equal(fetchLog.filter((line) => line.startsWith('www.bing.com')).length, 1)
+delete process.env.EXA_API_KEY
+
+// the credential center wins over the environment; cacheTtlSeconds: 0 disables caching
+process.env.EXA_API_KEY = 'env-key-ignored'
+const credentialFetches = []
+mockFetch((url, init) => {
+  credentialFetches.push(init.headers.authorization)
+  return json({ results: [{ url: 'https://exa.example/cred', title: 'Credential hit', highlights: ['h'] }] })
+})
+const credentialRuntime = search.createSearchRuntime({
+  get: (name) => name === 'credentials'
+    ? { async resolve(key) { return key === 'EXA_API_KEY' ? { value: 'credential-key' } : undefined } }
+    : undefined,
+  logger: { warn() {} },
+}, { engines: ['exa'], cacheTtlSeconds: 0 })
+await credentialRuntime.search('credential query', {})
+await credentialRuntime.search('credential query', {})
+assert.deepEqual(credentialFetches, ['Bearer credential-key', 'Bearer credential-key'])
+delete process.env.EXA_API_KEY
+
+// caller cancellation propagates immediately with the caller's reason
+mockFetch((url, init) => new Promise((resolve, reject) => {
+  init.signal.addEventListener('abort', () => reject(init.signal.reason ?? new Error('aborted')), { once: true })
+}))
+const cancelRuntime = search.createSearchRuntime({ get: () => undefined, logger: { warn() {} } }, { engines: ['ddg'], cacheTtlSeconds: 0 })
+const cancelController = new AbortController()
+const pending = cancelRuntime.search('never returns', {}, cancelController.signal)
+const cancelReason = new Error('caller cancelled')
+cancelController.abort(cancelReason)
+await assert.rejects(pending, (error) => error === cancelReason)
+
 // provider registration shape
 const provider = search.createSearchProvider(runtime)
 assert.equal(provider.id, 'quick-search')
@@ -151,6 +204,10 @@ assert.equal(quick.host, 'independent')
 const qValue = await quick.execute({ query: 'hello', recency: 'week' }, { signal: new AbortController().signal })
 assert.equal(captured.query, 'hello')
 assert.equal(captured.options.recency, 'week')
+assert.equal(captured.options.maxResults, 5)
+await quick.execute({ query: 'hello', maxResults: 9 }, { signal: new AbortController().signal })
+assert.equal(captured.options.maxResults, 9)
+await quick.execute({ query: 'hello', maxResults: 99 }, { signal: new AbortController().signal })
 assert.equal(captured.options.maxResults, 10)
 assert.equal(qValue.text.includes('Recent web results (week)'), true)
 assert.equal(qValue.text.includes('https://a.example/1'), true)
@@ -174,6 +231,8 @@ const wValue = await weather.execute({ location: 'Livorno', days: 2 }, { signal:
 assert.equal(wValue.text.includes('Weather for Livorno, Tuscany, Italy'), true)
 assert.equal(wValue.text.includes('partly cloudy'), true)
 assert.equal(wValue.text.includes('2026-12-18: 8.2°C to 13.4°C, slight rain, precipitation chance 70%'), true)
+mockFetch(() => json({ results: [] }))
+await assert.rejects(() => weather.execute({ location: 'Nowhere', days: 1 }, { signal: new AbortController().signal }), /location not found/)
 
 // ---- scholar ----
 const workMain = {
@@ -201,6 +260,9 @@ const citeOut = await scholar.execute({ action: 'citations', work: '10.1234/test
 assert.equal(citeOut.text.includes('Papers citing "Main Work" (2024) - https://doi.org/10.1234/test.1'), true)
 assert.equal(citeOut.text.includes('Citing Paper (2026) - Jane Doe - Journal of Citations - cited by 3'), true)
 assert.equal(citeOut.text.includes('https://doi.org/10.1234/cite.9'), true)
+assert.equal(new URL(lastScholarUrl).searchParams.get('sort'), 'cited_by_count:desc')
+const prefixedDoi = await scholar.execute({ action: 'citations', work: 'doi:10.1234/test.1', limit: 2 }, { signal: new AbortController().signal })
+assert.equal(prefixedDoi.text.includes('Citing Paper'), true)
 const refOut = await scholar.execute({ action: 'references', work: 'https://doi.org/10.1234/test.1', limit: 5 }, { signal: new AbortController().signal })
 assert.equal(refOut.text.includes('Reference Two (2020)'), true)
 assert.equal(refOut.text.includes('Reference Three (2021)'), true)
@@ -210,7 +272,7 @@ assert.equal(titleOut.text.includes('Citing Paper'), true)
 await assert.rejects(() => scholar.execute({ action: 'citations', work: 'Missing' }, { signal: new AbortController().signal }), /no OpenAlex work matched/)
 await assert.rejects(() => scholar.execute({ action: 'nope', work: 'x' }, { signal: new AbortController().signal }), /action must be/)
 
-// ---- index apply: provider + tools + takeover + collision + disabled ----
+// ---- index apply: provider + tools + collision + disabled ----
 function makeCtx(options = {}) {
   const state = { providers: [], tools: new Map(), mutations: [], warns: [], injectCalls: [] }
   const web = {
@@ -255,4 +317,23 @@ function makeCtx(options = {}) {
   assert.ok(state.warns.some((line) => line.includes('tool "weather" is already registered')))
 }
 globalThis.fetch = realFetch
+
+// ---- real HTTP transport: body cap and deadline ----
+const http = await import('node:http')
+const httpMod = await import(base + 'lib/http.js')
+const slowServer = http.createServer((req, res) => {
+  res.write('x'.repeat(100))
+  setTimeout(() => { if (!res.writableEnded) res.end('y'.repeat(100)) }, 500)
+})
+await new Promise((resolve) => slowServer.listen(0, '127.0.0.1', resolve))
+const slowPort = slowServer.address().port
+try {
+  const capped = await httpMod.request(`http://127.0.0.1:${slowPort}/`, { maxBytes: 25 })
+  assert.equal(capped.ok, true)
+  assert.equal(capped.text.length, 25)
+  await assert.rejects(() => httpMod.request(`http://127.0.0.1:${slowPort}/`, { timeoutMs: 40 }), /request timed out after 40 ms/)
+} finally {
+  slowServer.closeAllConnections?.()
+  await new Promise((resolve) => slowServer.close(resolve))
+}
 console.log('search unit tests: all assertions passed')
