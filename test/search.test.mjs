@@ -1,0 +1,258 @@
+import assert from 'node:assert/strict'
+
+const base = new URL('../', import.meta.url).href
+const text = await import(base + 'lib/text.js')
+const engines = await import(base + 'lib/engines.js')
+const search = await import(base + 'lib/search.js')
+const quickMod = await import(base + 'lib/tools/quick-search.js')
+const weatherMod = await import(base + 'lib/tools/weather.js')
+const scholarMod = await import(base + 'lib/tools/scholar.js')
+const indexMod = await import(base + 'index.js')
+
+const realFetch = globalThis.fetch
+function mockFetch(handler) {
+  globalThis.fetch = async (url, init = {}) => {
+    const target = new URL(String(url))
+    const result = await handler(target, init)
+    if (result instanceof Response) return result
+    return new Response(typeof result === 'string' ? result : JSON.stringify(result), { status: 200 })
+  }
+}
+function json(body, status = 200) { return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }) }
+function html(body, status = 200) { return new Response(body, { status, headers: { 'content-type': 'text/html' } }) }
+
+// ---- text helpers ----
+assert.equal(text.decodeEntities('A &amp; B &#x1F600; &#65; &quot;q&quot;'), 'A & B 😀 A "q"')
+assert.equal(text.stripHtml('<b>Hello</b> <i>world</i>'), 'Hello world')
+assert.equal(text.htmlToText('<html><head><style>x</style></head><body><script>bad()</script><p>Nice &amp; clean</p></body></html>'), 'Nice & clean')
+assert.equal(text.truncate('abcdefghij', 5), 'abcd…')
+assert.equal(text.normalizeRecency('Week'), 'week')
+assert.throws(() => text.normalizeRecency('hour'), /recency must be one of/)
+assert.equal(text.clampInt('7', 3, 1, 5), 5)
+
+// ---- DDG + Bing parsers ----
+const ddgHtml = `<html><body><table>
+<tr><td><a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa&amp;rut=abc" class='result-link'>Example <b>Title</b></a></td></tr>
+<tr><td class='result-snippet'>A short &amp; sweet snippet.</td></tr>
+<tr><td><a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fb" class='result-link'>Second</a></td></tr>
+<tr><td class='result-snippet'>Second snippet</td></tr>
+</table></body></html>`
+const ddgParsed = engines.parseDdgLite(ddgHtml)
+assert.equal(ddgParsed.length, 2)
+assert.equal(ddgParsed[0].url, 'https://example.com/a')
+assert.equal(ddgParsed[0].title, 'Example Title')
+assert.equal(ddgParsed[0].snippet, 'A short & sweet snippet.')
+assert.equal(ddgParsed[1].url, 'https://example.org/b')
+const ddgResult = engines.finalizeSources(ddgParsed, 1)
+assert.equal(ddgResult.sources.length, 1)
+assert.equal(ddgResult.truncated, false)
+
+const bingTarget = 'https://docs.example.com/page?x=1'
+const bingB64 = Buffer.from(bingTarget).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+const bingHtml = `<ol id="b_results"><li class="b_algo"><h2><a href="https://www.bing.com/ck/a?!&&p=abc&u=a1${bingB64}&ntb=1">Bing <strong>Result</strong></a></h2><p>Snippet &amp; more</p></li></ol>`
+const bingParsed = engines.parseBing(bingHtml)
+assert.equal(bingParsed.length, 1)
+assert.equal(bingParsed[0].url, bingTarget)
+assert.equal(bingParsed[0].title, 'Bing Result')
+assert.equal(bingParsed[0].snippet, 'Snippet & more')
+assert.equal(engines.looksRelevant('docker network', [{ title: 'Docker networking guide', url: 'https://x.example', snippet: '' }]), true)
+assert.equal(engines.looksRelevant('docker network', [{ title: 'Recipe', url: 'https://x.example', snippet: 'cooking' }]), false)
+
+// ---- keyed engines direct ----
+let captured = null
+await (async () => {
+  mockFetch((url, init) => {
+    captured = { url: url.toString(), init }
+    if (url.hostname === 'api.exa.ai') return json({ results: [{ url: 'https://exa.example/1', title: 'Exa hit', highlights: ['Exa snippet'], publishedDate: '2026-12-10' }] })
+    if (url.hostname === 'api.tavily.com') return json({ results: [{ url: 'https://tavily.example/1', title: 'Tavily hit', content: 'Tavily content' }] })
+    if (url.hostname === 'api.search.brave.com') return json({ web: { results: [{ url: 'https://brave.example/1', title: 'Brave hit', description: 'Brave snippet', page_age: '2026-12-11' }] } })
+    throw new Error('unexpected ' + url)
+  })
+  const exa = await engines.runEngine('exa', { query: 'q', maxResults: 5, recency: 'week' }, { key: 'k-exa' })
+  assert.equal(captured.url, 'https://api.exa.ai/search')
+  assert.equal(captured.init.headers.authorization, 'Bearer k-exa')
+  const exaBody = JSON.parse(captured.init.body)
+  assert.equal(exaBody.numResults, 5)
+  assert.ok(exaBody.startPublishedDate)
+  assert.equal(exa.sources[0].url, 'https://exa.example/1')
+  assert.equal(exa.sources[0].snippet, 'Exa snippet')
+  assert.equal(exa.sources[0].publishedAt, '2026-12-10')
+
+  const tavily = await engines.runEngine('tavily', { query: 'q', maxResults: 3, recency: 'day' }, { key: 'k-tv' })
+  assert.equal(captured.init.headers.authorization, 'Bearer k-tv')
+  assert.equal(JSON.parse(captured.init.body).time_range, 'day')
+  assert.equal(tavily.sources[0].snippet, 'Tavily content')
+
+  const brave = await engines.runEngine('brave', { query: 'q', maxResults: 4, recency: 'week' }, { key: 'k-br' })
+  assert.equal(captured.url.includes('freshness=pw'), true)
+  assert.equal(captured.init.headers['x-subscription-token'], 'k-br')
+  assert.equal(brave.sources[0].snippet, 'Brave snippet')
+  assert.equal(brave.sources[0].publishedAt, '2026-12-11')
+})()
+
+// ---- runtime fallback, keys, cache, cooldown ----
+delete process.env.EXA_API_KEY
+delete process.env.TAVILY_API_KEY
+delete process.env.BRAVE_API_KEY
+process.env.EXA_API_KEY = 'env-exa-key'
+const fetchLog = []
+mockFetch((url, init) => {
+  fetchLog.push(`${init.method ?? 'GET'} ${url.hostname}${url.pathname}${url.search}`)
+  if (url.hostname === 'api.exa.ai') return json({ results: [{ url: 'https://exa.example/live', title: 'Live Exa', highlights: ['h'], publishedDate: '2026-12-12' }] })
+  if (url.hostname === 'lite.duckduckgo.com') return html('service unavailable', 503)
+  if (url.hostname === 'www.bing.com') return html(bingHtml)
+  throw new Error('unexpected ' + url)
+})
+const runtime = search.createSearchRuntime({ get: () => undefined, logger: { warn() {} } }, { engines: ['exa', 'ddg', 'bing'], cacheTtlSeconds: 300 })
+const r1 = await runtime.search('first query', { maxResults: 5, recency: 'week' })
+assert.equal(r1.sources[0].url, 'https://exa.example/live')
+assert.equal(fetchLog.length, 1)
+const r2 = await runtime.search('first query', { maxResults: 5, recency: 'week' })
+assert.equal(r2.sources[0].url, 'https://exa.example/live')
+assert.equal(fetchLog.length, 1, 'cache hit must not refetch')
+assert.equal(fetchLog[0].startsWith('POST api.exa.ai/search'), true)
+
+// remove key: Exa skipped, ddg fails, bing succeeds; ddg then cools down
+delete process.env.EXA_API_KEY
+fetchLog.length = 0
+const r3 = await runtime.search('bing result', { maxResults: 5 })
+assert.equal(r3.sources[0].url, bingTarget)
+assert.equal(fetchLog.some((line) => line.includes('api.exa.ai')), false)
+assert.equal(fetchLog.filter((line) => line.includes('lite.duckduckgo.com')).length, 2, 'ddg retries once before falling back')
+assert.equal(fetchLog.filter((line) => line.includes('www.bing.com')).length, 1)
+fetchLog.length = 0
+const r4 = await runtime.search('bing result again', { maxResults: 5 })
+assert.equal(r4.sources[0].url, bingTarget)
+assert.equal(fetchLog.some((line) => line.includes('lite.duckduckgo.com')), false, 'ddg should be cooling down')
+assert.equal(fetchLog.filter((line) => line.includes('www.bing.com')).length, 1)
+
+// all failing engines report a concise failure
+mockFetch((url) => html('bad gateway', 502))
+const broken = search.createSearchRuntime({ get: () => undefined, logger: { warn() {} } }, { engines: ['ddg'], cacheTtlSeconds: 0 })
+await assert.rejects(() => broken.search('will fail', {}), /search failed \(ddg: DuckDuckGo API error \(HTTP 502\)\)/)
+
+// provider registration shape
+const provider = search.createSearchProvider(runtime)
+assert.equal(provider.id, 'quick-search')
+assert.equal(provider.title, 'Quick Search')
+assert.equal(provider.available(), true)
+assert.equal(typeof provider.search, 'function')
+assert.equal(provider.description.en.includes('DuckDuckGo'), true)
+
+// ---- tools ----
+const quick = quickMod.createQuickSearchTool({
+  async search(query, options, signal) {
+    captured = { query, options, hasSignal: signal instanceof AbortSignal }
+    return { sources: [{ url: 'https://a.example/1', title: 'A result', snippet: 'Snippet A' }], truncated: false }
+  },
+})
+assert.equal(quick.name, 'quick_search')
+assert.equal(quick.host, 'independent')
+const qValue = await quick.execute({ query: 'hello', recency: 'week' }, { signal: new AbortController().signal })
+assert.equal(captured.query, 'hello')
+assert.equal(captured.options.recency, 'week')
+assert.equal(captured.options.maxResults, 10)
+assert.equal(qValue.text.includes('Recent web results (week)'), true)
+assert.equal(qValue.text.includes('https://a.example/1'), true)
+assert.equal(qValue.text.includes('External content'), true)
+const qRendered = quick.output.render({}, qValue)
+assert.deepEqual(qRendered, [{ type: 'text', text: qValue.text }])
+await assert.rejects(() => quick.execute({ query: 'x', recency: 'hour' }, { signal: new AbortController().signal }), /recency must be one of/)
+
+mockFetch((url) => {
+  if (url.hostname === 'geocoding-api.open-meteo.com') return json({ results: [{ name: 'Livorno', admin1: 'Tuscany', country: 'Italy', latitude: 43.55, longitude: 10.31 }] })
+  if (url.hostname === 'api.open-meteo.com') return json({
+    timezone: 'Europe/Rome',
+    current: { time: '2026-12-17T14:00', temperature_2m: 14.2, apparent_temperature: 13.1, relative_humidity_2m: 65, weather_code: 2, wind_speed_10m: 8.4, precipitation: 0 },
+    daily: { time: ['2026-12-17', '2026-12-18'], weather_code: [2, 61], temperature_2m_max: [15.2, 13.4], temperature_2m_min: [7.1, 8.2], precipitation_probability_max: [10, 70] },
+  })
+  throw new Error('unexpected ' + url)
+})
+const weather = weatherMod.createWeatherTool()
+assert.equal(weather.name, 'weather')
+const wValue = await weather.execute({ location: 'Livorno', days: 2 }, { signal: new AbortController().signal })
+assert.equal(wValue.text.includes('Weather for Livorno, Tuscany, Italy'), true)
+assert.equal(wValue.text.includes('partly cloudy'), true)
+assert.equal(wValue.text.includes('2026-12-18: 8.2°C to 13.4°C, slight rain, precipitation chance 70%'), true)
+
+// ---- scholar ----
+const workMain = {
+  id: 'https://openalex.org/W111', doi: 'https://doi.org/10.1234/test.1', title: 'Main Work', publication_year: 2024,
+  authorships: [{ author: { display_name: 'Alice Author' } }], cited_by_count: 10,
+  primary_location: { source: { display_name: 'Journal of Tests' }, landing_page_url: 'https://example.com/main' },
+  referenced_works: ['https://openalex.org/W222', 'https://openalex.org/W333'],
+}
+const ref222 = { id: 'https://openalex.org/W222', doi: 'https://doi.org/10.1234/ref.2', title: 'Reference Two', publication_year: 2020, authorships: [], cited_by_count: 5 }
+const ref333 = { id: 'https://openalex.org/W333', title: 'Reference Three', publication_year: 2021, authorships: [], cited_by_count: 1 }
+const cite999 = { id: 'https://openalex.org/W999', doi: 'https://doi.org/10.1234/cite.9', title: 'Citing Paper', publication_year: 2026, authorships: [{ author: { display_name: 'Jane Doe' } }], cited_by_count: 3, primary_location: { source: { display_name: 'Journal of Citations' } } }
+let lastScholarUrl = ''
+mockFetch((url) => {
+  lastScholarUrl = url.toString()
+  if (url.pathname === '/works/https://doi.org/10.1234/test.1') return json(workMain)
+  if (url.pathname === '/works' && url.searchParams.get('filter') === 'cites:W111') return json({ results: [cite999] })
+  if (url.pathname === '/works' && url.searchParams.get('filter')?.startsWith('openalex:')) return json({ results: [ref333, ref222] })
+  if (url.pathname === '/works' && url.searchParams.get('search') === 'Main Work') return json({ results: [workMain] })
+  if (url.pathname === '/works' && url.searchParams.get('search') === 'Missing') return json({ results: [] })
+  throw new Error('unexpected ' + url)
+})
+const scholar = scholarMod.createScholarTool()
+assert.equal(scholar.name, 'scholar')
+const citeOut = await scholar.execute({ action: 'citations', work: '10.1234/test.1', limit: 5 }, { signal: new AbortController().signal })
+assert.equal(citeOut.text.includes('Papers citing "Main Work" (2024) - https://doi.org/10.1234/test.1'), true)
+assert.equal(citeOut.text.includes('Citing Paper (2026) - Jane Doe - Journal of Citations - cited by 3'), true)
+assert.equal(citeOut.text.includes('https://doi.org/10.1234/cite.9'), true)
+const refOut = await scholar.execute({ action: 'references', work: 'https://doi.org/10.1234/test.1', limit: 5 }, { signal: new AbortController().signal })
+assert.equal(refOut.text.includes('Reference Two (2020)'), true)
+assert.equal(refOut.text.includes('Reference Three (2021)'), true)
+assert.ok(refOut.text.indexOf('Reference Two') < refOut.text.indexOf('Reference Three'), 'reference order preserved')
+const titleOut = await scholar.execute({ action: 'citations', work: 'Main Work', limit: 2 }, { signal: new AbortController().signal })
+assert.equal(titleOut.text.includes('Citing Paper'), true)
+await assert.rejects(() => scholar.execute({ action: 'citations', work: 'Missing' }, { signal: new AbortController().signal }), /no OpenAlex work matched/)
+await assert.rejects(() => scholar.execute({ action: 'nope', work: 'x' }, { signal: new AbortController().signal }), /action must be/)
+
+// ---- index apply: provider + tools + takeover + collision + disabled ----
+function makeCtx(options = {}) {
+  const state = { providers: [], tools: new Map(), mutations: [], warns: [], injectCalls: [] }
+  const web = {
+    config: {
+      searchProvider: { get: () => options.searchProvider ?? 'ddg' },
+      fetchProvider: { get: () => options.fetchProvider ?? 'fs-quality-fetch' },
+    },
+    registerSearchProvider(provider) { state.providers.push(provider); return () => {} },
+  }
+  const tools = {
+    get(name) { return state.tools.get(name) ?? options.existing?.[name] },
+    register(definition) { state.tools.set(definition.name, definition); return () => {} },
+  }
+  const ctx = {
+    web, tools, logger: { warn: (message) => state.warns.push(String(message)), info() {} },
+    effect(fn) { return fn() },
+    inject(deps, callback) { state.injectCalls.push(deps); if (deps.includes('settings')) callback({ settings: { mutate: async (ns, ops) => { state.mutations.push({ ns, ops }) } } }) },
+    get() { return undefined },
+  }
+  return { ctx, state }
+}
+{
+  const { ctx, state } = makeCtx()
+  indexMod.apply(ctx, { engines: ['exa', 'ddg', 'bing'], cacheTtlSeconds: 60, disabledTools: [] })
+  assert.equal(state.providers.length, 1)
+  assert.equal(state.providers[0].id, 'quick-search')
+  assert.deepEqual([...state.tools.keys()].sort(), ['quick_search', 'scholar', 'weather'])
+  assert.equal(state.mutations.length, 0, 'activation never rewrites profile configuration')
+  const def = state.tools.get('quick_search')
+  assert.equal(def.parameters.required[0], 'query')
+}
+{
+  const { ctx, state } = makeCtx({ searchProvider: 'quick-search', fetchProvider: 'http' })
+  indexMod.apply(ctx, { disabledTools: ['weather', 'scholar'] })
+  assert.deepEqual([...state.tools.keys()], ['quick_search'])
+}
+{
+  const existing = { weather: { name: 'weather' } }
+  const { ctx, state } = makeCtx({ searchProvider: 'deepseek-official', fetchProvider: 'http', existing })
+  indexMod.apply(ctx, {})
+  assert.equal(state.tools.has('weather'), false)
+  assert.ok(state.warns.some((line) => line.includes('tool "weather" is already registered')))
+}
+globalThis.fetch = realFetch
+console.log('search unit tests: all assertions passed')

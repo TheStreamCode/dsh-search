@@ -1,0 +1,12 @@
+- insert:
+    - id: dsh-search
+      name: '@local/dsh-search'
+      config:
+        engines:
+          - exa
+          - tavily
+          - brave
+          - ddg
+          - bing
+        cacheTtlSeconds: 300
+        disabledTools: []
