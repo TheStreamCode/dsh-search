@@ -5,6 +5,14 @@
   "type": "module",
   "description": "Free-first web search for DeepSeek Harness: keyed Exa, Tavily, and Brave with keyless DuckDuckGo and Bing fallback, plus small optional search tools.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TheStreamCode/dsh-search.git"
+  },
+  "bugs": {
+    "url": "https://github.com/TheStreamCode/dsh-search/issues"
+  },
+  "homepage": "https://github.com/TheStreamCode/dsh-search#readme",
   "keywords": [
     "deepseek-harness",
     "dsh",
@@ -19,7 +27,9 @@
     "openalex"
   ],
   "scripts": {
-    "test": "node test/search.test.mjs"
+    "test": "node --test",
+    "check": "node scripts/check.mjs",
+    "validate": "node scripts/check.mjs && node --test"
   },
   "engines": {
     "dsh": "^0.3.0-rc.3"
@@ -36,6 +46,12 @@
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
+    "scripts",
+    "tests",
+    "CONTRIBUTING.md",
+    "CHANGELOG.md",
+    "SECURITY.md",
+    "LICENSE",
     "README.md"
   ],
   "dsh": {

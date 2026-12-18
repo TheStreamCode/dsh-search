@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const read = (file) => readFileSync(path.join(ROOT, file), 'utf8').replace(/\r\n/g, '\n')
+const pkg = JSON.parse(read('package.json'))
+const REPO = 'TheStreamCode/dsh-search'
+
+assert.equal(pkg.name, '@local/dsh-search')
+assert.match(pkg.version, /^\d+\.\d+\.\d+$/)
+assert.equal(pkg.type, 'module')
+assert.equal(pkg.license, 'MIT')
+assert.equal(pkg.private, true)
+assert.equal(pkg.engines?.dsh, '^0.3.0-rc.3')
+assert.equal(pkg.repository?.url, `git+https://github.com/${REPO}.git`)
+assert.equal(pkg.bugs?.url, `https://github.com/${REPO}/issues`)
+assert.equal(pkg.homepage, `https://github.com/${REPO}#readme`)
+assert.equal(pkg.scripts?.test, 'node --test')
+assert.equal(pkg.scripts?.check, 'node scripts/check.mjs')
+assert.equal(pkg.scripts?.validate, 'node scripts/check.mjs && node --test')
+assert.equal('dependencies' in pkg, false, 'no runtime dependencies')
+assert.equal(pkg.dsh?.bundle?.patch, './cordis.patch.yml')
+assert.equal(pkg.dsh?.client, undefined, 'Quick Search is Host-only')
+
+for (const [subpath, target] of Object.entries(pkg.exports)) {
+  if (subpath.includes('*')) {
+    const dir = path.dirname(target)
+    assert.ok(existsSync(path.join(ROOT, dir)), `export directory ${dir}`)
+    assert.ok(readdirSync(path.join(ROOT, dir)).some((name) => name.endsWith('.json')), `export files in ${dir}`)
+  } else {
+    assert.ok(existsSync(path.join(ROOT, target)), `export ${subpath} -> ${target}`)
+  }
+}
+
+const requiredFiles = [
+  'index.js', 'icon.svg', 'locale/en.json', 'README.md', 'LICENSE', 'CONTRIBUTING.md', 'SECURITY.md', 'CHANGELOG.md',
+  'lib/engines.js', 'lib/http.js', 'lib/keys.js', 'lib/search.js', 'lib/text.js',
+  'lib/tools/define.js', 'lib/tools/format.js', 'lib/tools/quick-search.js', 'lib/tools/scholar.js', 'lib/tools/weather.js',
+  'cordis.patch.yml', 'scripts/check.mjs', 'tests/search.test.mjs',
+  '.github/workflows/ci.yml', '.github/ISSUE_TEMPLATE/bug_report.yml', '.github/pull_request_template.md',
+]
+for (const file of requiredFiles) assert.ok(existsSync(path.join(ROOT, file)), `required file ${file}`)
+for (const entry of pkg.files) {
+  if (entry.includes('*')) {
+    const dir = path.dirname(entry)
+    assert.ok(existsSync(path.join(ROOT, dir)), `packaged directory ${dir}`)
+    assert.ok(readdirSync(path.join(ROOT, dir)).length > 0, `packaged directory ${dir} is not empty`)
+  } else {
+    assert.ok(existsSync(path.join(ROOT, entry)), `packaged entry ${entry}`)
+  }
+}
+
+function walk(relative) {
+  const out = []
+  for (const item of readdirSync(path.join(ROOT, relative), { withFileTypes: true })) {
+    const next = `${relative}/${item.name}`
+    if (item.isDirectory()) out.push(...walk(next))
+    else if (item.name.endsWith('.js') || item.name.endsWith('.mjs')) out.push(next)
+  }
+  return out
+}
+for (const file of ['index.js', 'scripts/check.mjs', ...walk('lib'), ...walk('tests')]) {
+  const check = spawnSync(process.execPath, ['--check', path.join(ROOT, file)], { encoding: 'utf8' })
+  assert.equal(check.status, 0, `${file} syntax: ${check.stderr}`)
+}
+
+const patch = read('cordis.patch.yml')
+assert.match(patch, /^- insert:\s*$/m)
+assert.match(patch, /^\s+- id: dsh-search\s*$/m)
+assert.match(patch, /^\s+name: '@local\/dsh-search'\s*$/m)
+assert.match(patch, /cacheTtlSeconds: 300/)
+
+const engines = read('lib/engines.js')
+assert.ok(engines.includes("Object.freeze(['exa', 'tavily', 'brave', 'ddg', 'bing'])"), 'engine order')
+assert.ok(engines.includes("exa: 'EXA_API_KEY', tavily: 'TAVILY_API_KEY', brave: 'BRAVE_API_KEY'"), 'keyed engine env names')
+const searchSource = read('lib/search.js')
+assert.ok(searchSource.includes("export const PROVIDER_ID = 'quick-search'"))
+assert.ok(searchSource.includes('DuckDuckGo') && searchSource.includes('Bing'), 'provider description mentions keyless engines')
+
+const locale = JSON.parse(read('locale/en.json')).meta
+assert.equal(locale.title, 'Quick Search')
+assert.ok(locale.description.length > 40, 'plugin display description is present')
+
+const readme = read('README.md')
+assert.match(readme, /^\[!\[CI\]\(https:\/\/github\.com\/TheStreamCode\/dsh-search\/actions\/workflows\/ci\.yml\/badge\.svg\?branch=main\)\]\(https:\/\/github\.com\/TheStreamCode\/dsh-search\/actions\/workflows\/ci\.yml\)$/m)
+assert.match(readme, /^\[!\[License: MIT\]\(https:\/\/img\.shields\.io\/badge\/license-MIT-4d6bfe\.svg\)\]\(LICENSE\)$/m)
+for (const link of ['CONTRIBUTING.md', 'CHANGELOG.md', 'SECURITY.md']) assert.ok(readme.includes(link), `README links ${link}`)
+assert.match(readme, /unofficial community plugin/i)
+
+const workflow = read('.github/workflows/ci.yml')
+assert.match(workflow, /permissions:\s*\n\s+contents: read/)
+assert.match(workflow, /node scripts\/check\.mjs/)
+assert.match(workflow, /node --test/)
+
+const license = read('LICENSE')
+assert.match(license, /^MIT License\n\nCopyright \(c\) 2026 Michael Gasperini\n/)
+
+console.log(`Manifest OK: ${pkg.name}@${pkg.version}, DSH ${pkg.engines.dsh}`)
+console.log(`Checked ${requiredFiles.length} required files and ${pkg.files.length} package entries.`)

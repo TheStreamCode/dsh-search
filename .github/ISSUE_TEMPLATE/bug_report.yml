@@ -1,0 +1,96 @@
+name: Bug report
+description: Report a problem with Quick Search on DeepSeek Harness.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue. Please include enough detail to reproduce it in a clean DSH profile.
+        Never paste API keys, private queries, session titles or personal data. Use synthetic examples and redact screenshots.
+  - type: input
+    id: dsh-version
+    attributes:
+      label: DeepSeek Harness version
+      description: Find this in DSH Settings or the About dialog.
+      placeholder: 0.3.0-rc.4
+    validations:
+      required: true
+  - type: dropdown
+    id: host
+    attributes:
+      label: DSH host and operating system
+      options:
+        - Desktop on Windows
+        - Desktop on macOS
+        - Desktop on Linux
+        - Web client
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Search provider (web_search)
+        - quick_search
+        - weather
+        - scholar
+        - configuration or credentials
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Engine or service involved
+      options:
+        - Not sure
+        - Exa
+        - Tavily
+        - Brave
+        - DuckDuckGo
+        - Bing
+        - Open-Meteo
+        - OpenAlex
+        - Other
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened
+      description: Describe the visible problem or the tool result. Do not include credentials.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Enable Quick Search in Plugins
+        2. Select Quick Search as the web search provider
+        3. Search for a neutral example query
+        4. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Screenshots or diagnostics
+      description: Optional. Remove API keys, private queries and personal data before attaching anything.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues for the same problem.
+          required: true
+        - label: I removed credentials and private data from anything attached.
+          required: true
