@@ -13,6 +13,7 @@
  */
 
 import { createSearchProvider, createSearchRuntime } from './lib/search.js'
+import { createSettingsHandler } from './lib/settings.js'
 import { createQuickSearchTool } from './lib/tools/quick-search.js'
 import { createScholarTool } from './lib/tools/scholar.js'
 import { createWeatherTool } from './lib/tools/weather.js'
@@ -23,7 +24,7 @@ const TOOL_FACTORIES = [
   ['scholar', createScholarTool],
 ]
 
-export const inject = ['web', 'tools']
+export const inject = ['web', 'tools', 'webServer']
 
 /**
  * Register the search provider and the enabled small tools.
@@ -35,6 +36,7 @@ export function apply(ctx, config = {}) {
   ctx.effect(() => ctx.web.registerSearchProvider(createSearchProvider(runtime)), 'dsh-search: search provider')
 
   const disabled = new Set(Array.isArray(config?.disabledTools) ? config.disabledTools.map(String) : [])
+  const toolStatus = TOOL_FACTORIES.map(([name]) => ({ name, enabled: !disabled.has(name) }))
   for (const [name, factory] of TOOL_FACTORIES) {
     if (disabled.has(name)) continue
     try {
@@ -48,4 +50,10 @@ export function apply(ctx, config = {}) {
     }
   }
 
+  const handleSettings = createSettingsHandler({ ctx, runtime, tools: toolStatus })
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'prefix',
+    path: '/api/dsh-search',
+    handler: handleSettings,
+  }), 'dsh-search: settings routes')
 }

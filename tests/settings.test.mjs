@@ -1,0 +1,220 @@
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import { once } from 'node:events'
+
+const indexMod = await import('../index.js')
+assert.deepEqual(indexMod.inject, ['web', 'tools', 'webServer'])
+
+function createCredentialStore() {
+  const stored = new Map()
+  return {
+    stored,
+    async describe(ref) {
+      if (stored.has(ref)) {
+        const value = stored.get(ref)
+        return { configured: true, source: 'file', writable: true, masked: `••••${value.slice(-4)}` }
+      }
+      const env = process.env[ref]
+      if (typeof env === 'string' && env.trim().length > 0) return { configured: true, source: 'env', writable: true }
+      return { configured: false, writable: true }
+    },
+    async set(ref, value) {
+      assert.equal(typeof value, 'string')
+      stored.set(ref, value)
+    },
+    async unset(ref) { stored.delete(ref) },
+  }
+}
+
+function makeHarness({ credentials, config }) {
+  const state = { providers: [], tools: new Map(), routes: new Map(), warnings: [] }
+  const ctx = {
+    logger: { warn: (message) => state.warnings.push(String(message)), info() {} },
+    web: { registerSearchProvider(provider) { state.providers.push(provider); return () => {} } },
+    tools: {
+      get(name) { return state.tools.get(name) },
+      register(definition) { state.tools.set(definition.name, definition); return () => {} },
+    },
+    webServer: {
+      register(route) { state.routes.set(route.path, route); return () => state.routes.delete(route.path) },
+    },
+    effect(fn) { return fn() },
+    get(name) { return name === 'credentials' ? credentials : undefined },
+  }
+  indexMod.apply(ctx, config)
+  return state
+}
+
+async function start(state) {
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1')
+    const route = state.routes.get('/api/dsh-search')
+    if (route?.kind !== 'prefix' || !url.pathname.startsWith(route.path)) {
+      res.writeHead(404)
+      res.end('missing')
+      return
+    }
+    const peer = req.headers['x-test-principal'] === 'guest'
+      ? { principal: { kind: 'guest' } }
+      : { principal: { kind: 'owner' } }
+    Promise.resolve(route.handler(req, res, peer)).catch((error) => {
+      if (!res.writableEnded) {
+        res.writeHead(500)
+        res.end(String(error))
+      }
+    })
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  return { server, base: `http://127.0.0.1:${server.address().port}/api/dsh-search` }
+}
+
+async function request(base, path, { method = 'GET', body, raw, principal } = {}) {
+  const init = { method, headers: { accept: 'application/json' } }
+  if (principal !== undefined) init.headers['x-test-principal'] = principal
+  if (raw !== undefined) {
+    init.headers['content-type'] = 'application/json'
+    init.body = raw
+  } else if (body !== undefined) {
+    init.headers['content-type'] = 'application/json'
+    init.body = JSON.stringify(body)
+  }
+  const response = await fetch(`${base}${path}`, init)
+  let payload = null
+  try { payload = await response.json() } catch { payload = null }
+  return { status: response.status, headers: response.headers, payload }
+}
+
+const previousExa = process.env.EXA_API_KEY
+const previousTavily = process.env.TAVILY_API_KEY
+const previousBrave = process.env.BRAVE_API_KEY
+process.env.EXA_API_KEY = 'test-env-exa-00000000'
+delete process.env.TAVILY_API_KEY
+delete process.env.BRAVE_API_KEY
+
+try {
+  const credentials = createCredentialStore()
+  const state = makeHarness({
+    credentials,
+    config: { engines: ['brave', 'ddg', 'bing'], cacheTtlSeconds: 120, disabledTools: ['weather'] },
+  })
+  assert.equal(state.routes.get('/api/dsh-search')?.kind, 'prefix')
+  const { server, base } = await start(state)
+
+  let response = await request(base, '/settings', { principal: 'guest' })
+  assert.equal(response.status, 403)
+  assert.equal(response.payload.error, 'owner-only')
+  assert.equal(JSON.stringify(response.payload).includes('test-env-exa-00000000'), false)
+  response = await request(base, '/settings/keys/tavily', {
+    method: 'PUT', principal: 'guest', body: { value: 'guest-test-key' },
+  })
+  assert.equal(response.status, 403)
+  assert.equal(credentials.stored.has('TAVILY_API_KEY'), false, 'a non-owner cannot save a key')
+  response = await request(base, '/settings')
+  assert.equal(response.status, 200)
+  assert.equal(response.payload.ok, true)
+  assert.equal(response.payload.credentialCenter, true)
+  assert.deepEqual(response.payload.engines, ['brave', 'ddg', 'bing'])
+  assert.deepEqual(response.payload.allEngines, ['exa', 'tavily', 'brave', 'ddg', 'bing'])
+  assert.equal(response.payload.cacheTtlSeconds, 120)
+  assert.deepEqual(response.payload.tools, [
+    { name: 'quick_search', enabled: true },
+    { name: 'weather', enabled: false },
+    { name: 'scholar', enabled: true },
+  ])
+  const exaBefore = response.payload.providers.find((provider) => provider.id === 'exa')
+  const tavilyBefore = response.payload.providers.find((provider) => provider.id === 'tavily')
+  assert.deepEqual(exaBefore, { id: 'exa', name: 'Exa', env: 'EXA_API_KEY', configured: true, source: 'env', masked: null })
+  assert.deepEqual(tavilyBefore, { id: 'tavily', name: 'Tavily', env: 'TAVILY_API_KEY', configured: false, source: null, masked: null })
+  assert.equal(JSON.stringify(response.payload).includes('test-env-exa-00000000'), false, 'never returns an environment value')
+
+  const tavilyKey = 'tvly-test-only-123456'
+  response = await request(base, '/settings/keys/tavily', { method: 'PUT', body: { value: tavilyKey } })
+  assert.equal(response.status, 200)
+  assert.equal(response.payload.ok, true)
+  assert.equal(response.payload.provider.id, 'tavily')
+  assert.equal(response.payload.provider.configured, true)
+  assert.equal(response.payload.provider.source, 'file')
+  assert.ok(response.payload.provider.masked.endsWith('3456'))
+  assert.notEqual(response.payload.provider.masked, tavilyKey)
+  assert.equal(JSON.stringify(response.payload).includes(tavilyKey), false, 'never echoes a submitted key')
+  assert.equal(credentials.stored.get('TAVILY_API_KEY'), tavilyKey)
+
+  response = await request(base, '/settings/keys/exa', { method: 'PUT', body: { value: 'exa-test-only-abcdef' } })
+  assert.equal(response.status, 200)
+  assert.equal(response.payload.provider.source, 'file', 'a stored key overrides an environment fallback')
+  assert.equal(JSON.stringify(response.payload).includes('exa-test-only-abcdef'), false)
+  assert.equal(credentials.stored.get('EXA_API_KEY'), 'exa-test-only-abcdef')
+
+  response = await request(base, '/settings')
+  let exaAfter = response.payload.providers.find((provider) => provider.id === 'exa')
+  assert.equal(exaAfter.source, 'file')
+  assert.ok(exaAfter.masked.endsWith('cdef'))
+  response = await request(base, '/settings/keys/exa', { method: 'DELETE' })
+  assert.equal(response.status, 200)
+  assert.equal(response.payload.provider.configured, true)
+  assert.equal(response.payload.provider.source, 'env', 'removing the saved key reveals the environment fallback')
+  assert.equal(response.payload.provider.masked, null)
+  assert.equal(credentials.stored.has('EXA_API_KEY'), false)
+  response = await request(base, '/settings/keys/tavily', { method: 'DELETE' })
+  assert.equal(response.status, 200)
+  assert.equal(response.payload.provider.configured, false)
+  assert.equal(response.payload.provider.source, null)
+
+  // malformed requests and validation never reach a credential write
+  response = await request(base, '/settings/keys/exa', { method: 'PUT', body: { value: '   ' } })
+  assert.equal(response.status, 400)
+  assert.equal(response.payload.error, 'invalid')
+  assert.equal(credentials.stored.has('EXA_API_KEY'), false)
+  response = await request(base, '/settings/keys/exa', { method: 'PUT', body: { value: 'line\nbreak' } })
+  assert.equal(response.status, 400)
+  response = await request(base, '/settings/keys/exa', { method: 'PUT', body: { value: 'x'.repeat(5000) } })
+  assert.equal(response.status, 400)
+  response = await request(base, '/settings/keys/exa', { method: 'PUT', raw: '{bad' })
+  assert.equal(response.status, 400)
+  assert.equal(response.payload.error, 'invalid-json')
+  response = await request(base, '/settings/keys/exa', { method: 'PUT', raw: JSON.stringify({ value: 'x'.repeat(9000) }) })
+  assert.equal(response.status, 413)
+  response = await request(base, '/settings/keys/nope', { method: 'PUT', body: { value: 'x' } })
+  assert.equal(response.status, 404)
+  assert.equal(response.payload.error, 'not-found')
+  response = await request(base, '/settings/keys/exa', { method: 'GET' })
+  assert.equal(response.status, 405)
+  assert.match(response.headers.get('allow'), /PUT, DELETE/)
+  response = await request(base, '/settings', { method: 'POST' })
+  assert.equal(response.status, 405)
+  assert.match(response.headers.get('allow'), /GET/)
+  response = await request(base, '/other')
+  assert.equal(response.status, 404)
+
+  for (const value of [tavilyKey, 'exa-test-only-abcdef', 'test-env-exa-00000000']) {
+    assert.equal(state.warnings.some((line) => line.includes(value)), false, 'warnings never contain key values')
+  }
+  assert.equal(state.warnings.some((line) => line.includes('test-env-exa-00000000')), false)
+
+  await new Promise((resolve) => server.close(resolve))
+
+  // Without a credential center, environment keys still show up but setting is unavailable.
+  process.env.TAVILY_API_KEY = 'test-env-tavily-00000000'
+  const noCenter = makeHarness({ credentials: undefined, config: {} })
+  const noCenterServer = await start(noCenter)
+  response = await request(noCenterServer.base, '/settings')
+  assert.equal(response.status, 200)
+  assert.equal(response.payload.credentialCenter, false)
+  assert.equal(response.payload.providers.find((provider) => provider.id === 'tavily').source, 'env')
+  response = await request(noCenterServer.base, '/settings/keys/tavily', { method: 'PUT', body: { value: 'x' } })
+  assert.equal(response.status, 503)
+  assert.equal(response.payload.error, 'unavailable')
+  response = await request(noCenterServer.base, '/settings/keys/tavily', { method: 'DELETE' })
+  assert.equal(response.status, 503)
+  await new Promise((resolve) => noCenterServer.server.close(resolve))
+
+  console.log('quick search settings tests: all assertions passed')
+} finally {
+  if (previousExa === undefined) delete process.env.EXA_API_KEY
+  else process.env.EXA_API_KEY = previousExa
+  if (previousTavily === undefined) delete process.env.TAVILY_API_KEY
+  else process.env.TAVILY_API_KEY = previousTavily
+  if (previousBrave === undefined) delete process.env.BRAVE_API_KEY
+  else process.env.BRAVE_API_KEY = previousBrave
+}

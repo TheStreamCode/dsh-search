@@ -23,7 +23,11 @@ assert.equal(pkg.scripts?.check, 'node scripts/check.mjs')
 assert.equal(pkg.scripts?.validate, 'node scripts/check.mjs && node --test')
 assert.equal('dependencies' in pkg, false, 'no runtime dependencies')
 assert.equal(pkg.dsh?.bundle?.patch, './cordis.patch.yml')
-assert.equal(pkg.dsh?.client, undefined, 'Quick Search is Host-only')
+assert.equal(pkg.dsh?.client?.platform, 'web')
+assert.equal(pkg.dsh?.client?.immediately, true)
+assert.ok(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-renderer'))
+assert.ok(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-layout'))
+assert.ok(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-sidebar'))
 
 for (const [subpath, target] of Object.entries(pkg.exports)) {
   if (subpath.includes('*')) {
@@ -36,10 +40,10 @@ for (const [subpath, target] of Object.entries(pkg.exports)) {
 }
 
 const requiredFiles = [
-  'index.js', 'icon.svg', 'locale/en.json', 'README.md', 'LICENSE', 'CONTRIBUTING.md', 'SECURITY.md', 'CHANGELOG.md',
-  'lib/engines.js', 'lib/http.js', 'lib/keys.js', 'lib/search.js', 'lib/text.js',
+  'index.js', 'client.js', 'icon.svg', 'locale/en.json', 'README.md', 'LICENSE', 'CONTRIBUTING.md', 'SECURITY.md', 'CHANGELOG.md',
+  'lib/engines.js', 'lib/http.js', 'lib/keys.js', 'lib/search.js', 'lib/settings.js', 'lib/text.js',
   'lib/tools/define.js', 'lib/tools/format.js', 'lib/tools/quick-search.js', 'lib/tools/scholar.js', 'lib/tools/weather.js',
-  'cordis.patch.yml', 'scripts/check.mjs', 'tests/search.test.mjs',
+  'cordis.patch.yml', 'scripts/check.mjs', 'tests/search.test.mjs', 'tests/settings.test.mjs', 'tests/client.test.mjs',
   '.github/workflows/ci.yml', '.github/ISSUE_TEMPLATE/bug_report.yml', '.github/pull_request_template.md',
 ]
 for (const file of requiredFiles) assert.ok(existsSync(path.join(ROOT, file)), `required file ${file}`)
@@ -62,7 +66,7 @@ function walk(relative) {
   }
   return out
 }
-for (const file of ['index.js', 'scripts/check.mjs', ...walk('lib'), ...walk('tests')]) {
+for (const file of ['index.js', 'client.js', 'scripts/check.mjs', ...walk('lib'), ...walk('tests')]) {
   const check = spawnSync(process.execPath, ['--check', path.join(ROOT, file)], { encoding: 'utf8' })
   assert.equal(check.status, 0, `${file} syntax: ${check.stderr}`)
 }
@@ -79,6 +83,18 @@ assert.ok(engines.includes("exa: 'EXA_API_KEY', tavily: 'TAVILY_API_KEY', brave:
 const searchSource = read('lib/search.js')
 assert.ok(searchSource.includes("export const PROVIDER_ID = 'quick-search'"))
 assert.ok(searchSource.includes('DuckDuckGo') && searchSource.includes('Bing'), 'provider description mentions keyless engines')
+
+const client = read('client.js')
+assert.equal((client.match(/window\.__ModuleLoader__\.load\(/g) ?? []).length, 1)
+assert.ok(client.includes("id: '@local/dsh-search'"))
+assert.ok(client.includes("name: 'sidebar.panellist'"))
+assert.ok(client.includes("name: 'main'"))
+assert.ok(client.includes("id: 'search'"))
+assert.ok(!/from ['"]@deepseek-ai\//.test(client), 'no direct Harness package imports')
+const settingsSource = read('lib/settings.js')
+assert.ok(settingsSource.includes('createSettingsHandler'))
+assert.ok(settingsSource.includes('credentials.set(') && settingsSource.includes('credentials.unset('))
+assert.ok(settingsSource.includes('masked'), 'credential status has a masked preview')
 
 const locale = JSON.parse(read('locale/en.json')).meta
 assert.equal(locale.title, 'Quick Search')

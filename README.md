@@ -3,7 +3,7 @@
 [![CI](https://github.com/TheStreamCode/dsh-search/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TheStreamCode/dsh-search/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4d6bfe.svg)](LICENSE)
 
-**Quick Search is an unofficial DeepSeek Harness plugin for small, free-first web search.** It replaces the former `dsh-free-search` bundle with one `ctx.web` search provider and three narrowly scoped tools, keeping DSH's built-in `web_search`, `web_fetch`, and `http` fetch provider.
+**Quick Search is an unofficial DeepSeek Harness plugin for small, free-first web search.** It replaces the former `dsh-free-search` bundle with one `ctx.web` search provider, three narrowly scoped tools, and a **Quick Search** sidebar page for API keys and engine settings. It keeps DSH's built-in `web_search`, `web_fetch`, and `http` fetch provider.
 
 ## At a glance
 
@@ -11,10 +11,11 @@
 | --- | --- |
 | Package | `@local/dsh-search` 1.0.0 |
 | Distribution | Local plugin bundle in this private, pre-release repository; no npm package yet |
-| Type | DeepSeek Harness Host-only plugin bundle |
+| Type | DeepSeek Harness Host + Client plugin bundle |
 | Verified with | DSH `0.3.0-rc.3` Desktop on Windows 11 |
 | Runtime dependencies | None |
 | Network calls | Configured search engines and the weather or scholar endpoints when those tools are used |
+| Sidebar page | **Quick Search**, id `search`, after Translator and Memory |
 | Profile selection | `web.searchProvider: quick-search`, `web.fetchProvider: http` |
 
 ## What it does
@@ -26,8 +27,31 @@
   4. `ddg` DuckDuckGo Lite (keyless)
   5. `bing` Bing HTML (keyless)
 - Keys resolve from the DSH credential center (`ctx.credentials.resolve(name)`) and then the process environment. Existing free-search credentials keep working because the variable names are unchanged. Engines without a key are skipped.
-- Failed or empty engines cool down in memory (30 seconds; 120 seconds for HTTP 401/402/429) and the next engine runs. Successful results are cached in memory (50 entries, five minutes by default). Nothing is written to disk.
+- Failed or empty engines cool down in memory (30 seconds; 120 seconds for HTTP 401/402/429) and the next engine runs. Successful results are cached in memory (50 entries, five minutes by default). Nothing is written to disk except keys saved through the credential center.
 - `web_fetch` stays on the shipped `http` provider; there is no custom fetch stack.
+
+## Quick Search settings page
+
+Open **Quick Search** in the DSH sidebar. The page reads the active plugin state and shows:
+
+- **Search order**: the configured engine order, with each keyed engine marked as key ready or needing a key, and keyless engines marked as needing no key.
+- **API keys**: one card for Exa, Tavily and Brave. Each card shows whether the key is not set, set in the environment, or saved in the DSH credential center (with the masked preview from `describe`). You can paste a key to save or replace it, and remove a saved key after an inline confirmation.
+- **Optional tools**: the three tools this plugin registers, with their enabled or disabled state from configuration.
+- **Cache summary**: the current in-memory cache lifetime.
+
+Saving a key calls `ctx.credentials.set(envName, value)`; the secret is stored and managed by the DSH credential center, not in plugin config, browser storage or the page's DOM. A saved key takes precedence over an environment variable with the same name. Removing it through the page removes only the stored key, so an environment fallback can apply again. Changes take effect on the next search without restarting the plugin.
+
+The Host half adds an authenticated, owner-only prefix route under `/api/dsh-search` using the same Web server auth as the other plugin pages. Requests from a non-owner Peer receive 403 before any credential metadata is read or written.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /api/dsh-search/settings` | Provider credential metadata, engine order, cache lifetime, tool state and credential-center availability |
+| `PUT /api/dsh-search/settings/keys/<id>` | Save a key for `exa`, `tavily` or `brave` |
+| `DELETE /api/dsh-search/settings/keys/<id>` | Remove the stored key and report the resulting status |
+
+Responses contain only metadata (`configured`, `source`, optional `masked`). Submitted values are never echoed, returned, logged or placed in error messages. Keys are never returned by this API; search operations still resolve them inside the Host.
+
+The page is informational for engine order, tools and cache lifetime; those fields stay in the `dsh-search` row configuration described below. It does not rewrite profile configuration.
 
 ## Optional tools
 
@@ -49,7 +73,7 @@ The `dsh-search` row accepts:
 | `cacheTtlSeconds` | `300` | In-memory result cache lifetime; `0` disables caching. |
 | `disabledTools` | `[]` | Tool names to skip: `quick_search`, `weather`, `scholar`. |
 
-Select the provider once from DSH's Web search settings (`web.searchProvider: quick-search`) and keep the shipped HTTP fetch (`web.fetchProvider: http`). The installed `desktop` profile already uses both values. The plugin does not rewrite profile configuration at activation.
+Select the provider once from DSH's Web search settings (`web.searchProvider: quick-search`) and keep the shipped HTTP fetch (`web.fetchProvider: http`). The installed `desktop` profile already uses both values. The plugin does not rewrite profile configuration at activation. API keys are not part of this config row; manage them through the Quick Search page or the DSH credential center.
 
 ## Requirements and compatibility
 
@@ -59,7 +83,7 @@ Select the provider once from DSH's Web search settings (`web.searchProvider: qu
 
 ## Install
 
-Open **Plugins** in DSH, choose **Add plugin**, and pick this folder from disk. When the plugin manager is available in a DSH session, install the bundle from the absolute path of this folder and enable the `dsh-search` row it creates. Then choose **Quick Search** as the web search provider and **http** as the fetch provider in DSH's Web search settings. There is no npm package, dependency or build step.
+Open **Plugins** in DSH, choose **Add plugin**, and pick this folder from disk. When the plugin manager is available in a DSH session, install the bundle from the absolute path of this folder and enable the `dsh-search` row it creates. Then choose **Quick Search** as the web search provider and **http** as the fetch provider in DSH's Web search settings. There is no npm package, dependency or build step. The **Quick Search** sidebar entry appears alongside Translator and Memory.
 
 ## Limits
 
@@ -69,6 +93,7 @@ Open **Plugins** in DSH, choose **Add plugin**, and pick this folder from disk. 
 - Citation coverage depends on OpenAlex; references and citing papers are bounded to the requested limit.
 - Weather data is provided as-is by Open-Meteo.
 - Returned web content is external and untrusted; tools label it as data, not instructions.
+- Environment credential changes are only seen in `describe` after the credential provider re-reads them; if a key was set in the launching environment, removing the stored key returns to that environment fallback.
 
 ## Development
 
@@ -79,7 +104,7 @@ node scripts/check.mjs
 node --test
 ```
 
-`npm run validate` runs both. The checks cover the manifest, docs, module syntax and host-only bundle shape. The tests cover engine parsing, key resolution, fallback, cooldown, caching, cancellation and the HTTP layer with mocked responses. They do not need network access or real API keys.
+`npm run validate` runs both. The checks cover the manifest, client bundle shape, module syntax, docs and read-only settings metadata. The tests cover engine parsing, key resolution, fallback, cooldown, caching, cancellation, the HTTP layer and the settings routes with a fake credential store, plus a client smoke state. They do not need network access or real API keys. Please also check UI changes in a real DSH client, with the DSH version, operating system and window size in the pull request.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution scope and checks, [CHANGELOG.md](CHANGELOG.md) for release history and [SECURITY.md](SECURITY.md) for private vulnerability reports.
 

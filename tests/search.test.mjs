@@ -274,7 +274,7 @@ await assert.rejects(() => scholar.execute({ action: 'nope', work: 'x' }, { sign
 
 // ---- index apply: provider + tools + collision + disabled ----
 function makeCtx(options = {}) {
-  const state = { providers: [], tools: new Map(), mutations: [], warns: [], injectCalls: [] }
+  const state = { providers: [], tools: new Map(), mutations: [], warns: [], injectCalls: [], webRoutes: new Map() }
   const web = {
     config: {
       searchProvider: { get: () => options.searchProvider ?? 'ddg' },
@@ -288,9 +288,12 @@ function makeCtx(options = {}) {
   }
   const ctx = {
     web, tools, logger: { warn: (message) => state.warns.push(String(message)), info() {} },
+    webServer: {
+      register(route) { state.webRoutes.set(route.path, route); return () => state.webRoutes.delete(route.path) },
+    },
     effect(fn) { return fn() },
     inject(deps, callback) { state.injectCalls.push(deps); if (deps.includes('settings')) callback({ settings: { mutate: async (ns, ops) => { state.mutations.push({ ns, ops }) } } }) },
-    get() { return undefined },
+    get(name) { return name === 'credentials' ? options.credentials : undefined },
   }
   return { ctx, state }
 }
@@ -299,6 +302,7 @@ function makeCtx(options = {}) {
   indexMod.apply(ctx, { engines: ['exa', 'ddg', 'bing'], cacheTtlSeconds: 60, disabledTools: [] })
   assert.equal(state.providers.length, 1)
   assert.equal(state.providers[0].id, 'quick-search')
+  assert.equal(state.webRoutes.get('/api/dsh-search')?.kind, 'prefix')
   assert.deepEqual([...state.tools.keys()].sort(), ['quick_search', 'scholar', 'weather'])
   assert.equal(state.mutations.length, 0, 'activation never rewrites profile configuration')
   const def = state.tools.get('quick_search')

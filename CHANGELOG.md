@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- **Quick Search** sidebar page showing the engine fallback order, credential status per keyed provider, masked previews and the optional tools.
+- Per-provider forms to save, replace and remove Exa, Tavily and Brave API keys through the DSH credential center.
+- Authenticated settings routes under `/api/dsh-search`: `GET /settings`, `PUT /settings/keys/<id>` and `DELETE /settings/keys/<id>`. Responses contain credential metadata only; submitted values are never echoed or logged.
+- Client bundle manifest, sidebar registration and client smoke coverage.
+- Settings routes accept only the authenticated owner principal; non-owner Peers receive 403.
+
 ## [1.0.0] - 2026-12-18
 
 ### Added
