@@ -3,6 +3,7 @@ import http from 'node:http'
 import { once } from 'node:events'
 
 const indexMod = await import('../index.js')
+const settingsMod = await import('../lib/settings.js')
 assert.deepEqual(indexMod.inject, ['web', 'tools', 'webServer'])
 
 function createCredentialStore() {
@@ -124,8 +125,8 @@ try {
   ])
   const exaBefore = response.payload.providers.find((provider) => provider.id === 'exa')
   const tavilyBefore = response.payload.providers.find((provider) => provider.id === 'tavily')
-  assert.deepEqual(exaBefore, { id: 'exa', name: 'Exa', env: 'EXA_API_KEY', configured: true, source: 'env', masked: null })
-  assert.deepEqual(tavilyBefore, { id: 'tavily', name: 'Tavily', env: 'TAVILY_API_KEY', configured: false, source: null, masked: null })
+  assert.deepEqual(exaBefore, { id: 'exa', name: 'Exa', env: 'EXA_API_KEY', configured: true, source: 'env', masked: null, usable: true })
+  assert.deepEqual(tavilyBefore, { id: 'tavily', name: 'Tavily', env: 'TAVILY_API_KEY', configured: false, source: null, masked: null, usable: false })
   assert.equal(JSON.stringify(response.payload).includes('test-env-exa-00000000'), false, 'never returns an environment value')
 
   const tavilyKey = 'tvly-test-only-123456'
@@ -168,6 +169,10 @@ try {
   assert.equal(credentials.stored.has('EXA_API_KEY'), false)
   response = await request(base, '/settings/keys/exa', { method: 'PUT', body: { value: 'line\nbreak' } })
   assert.equal(response.status, 400)
+  for (const value of ['two words', 'emoji😀key', 'bad\u0085key']) {
+    response = await request(base, '/settings/keys/exa', { method: 'PUT', body: { value } })
+    assert.equal(response.status, 400, 'non-header-safe keys are rejected before storage')
+  }
   response = await request(base, '/settings/keys/exa', { method: 'PUT', body: { value: 'x'.repeat(5000) } })
   assert.equal(response.status, 400)
   response = await request(base, '/settings/keys/exa', { method: 'PUT', raw: '{bad' })
@@ -194,6 +199,29 @@ try {
 
   await new Promise((resolve) => server.close(resolve))
 
+  const invalidated = []
+  const invalidateState = { routes: new Map() }
+  invalidateState.routes.set('/api/dsh-search', {
+    kind: 'prefix',
+    path: '/api/dsh-search',
+    handler: settingsMod.createSettingsHandler({
+      ctx: {
+        logger: { warn() {} },
+        get(name) { return name === 'credentials' ? credentials : undefined },
+      },
+      runtime: { engines: ['exa'], cacheTtlSeconds: 60, invalidate() { invalidated.push('call') } },
+      tools: [],
+    }),
+  })
+  const invalidateServer = await start(invalidateState)
+  response = await request(invalidateServer.base, '/settings/keys/exa', { method: 'PUT', body: { value: 'valid-after-invalidate' } })
+  assert.equal(response.status, 200)
+  assert.equal(invalidated.length, 1, 'saving a key invalidates cached results and cooldowns')
+  response = await request(invalidateServer.base, '/settings/keys/exa', { method: 'DELETE' })
+  assert.equal(response.status, 200)
+  assert.equal(invalidated.length, 2, 'removing a key invalidates too')
+  await new Promise((resolve) => invalidateServer.server.close(resolve))
+
   // Without a credential center, environment keys still show up but setting is unavailable.
   process.env.TAVILY_API_KEY = 'test-env-tavily-00000000'
   const noCenter = makeHarness({ credentials: undefined, config: {} })
@@ -201,7 +229,15 @@ try {
   response = await request(noCenterServer.base, '/settings')
   assert.equal(response.status, 200)
   assert.equal(response.payload.credentialCenter, false)
-  assert.equal(response.payload.providers.find((provider) => provider.id === 'tavily').source, 'env')
+  const noCenterTavily = response.payload.providers.find((provider) => provider.id === 'tavily')
+  assert.equal(noCenterTavily.source, 'env')
+  assert.equal(noCenterTavily.usable, true)
+  process.env.TAVILY_API_KEY = 'test env with spaces'
+  response = await request(noCenterServer.base, '/settings')
+  const invalidTavily = response.payload.providers.find((provider) => provider.id === 'tavily')
+  assert.equal(invalidTavily.configured, true)
+  assert.equal(invalidTavily.usable, false)
+  process.env.TAVILY_API_KEY = 'test-env-tavily-00000000'
   response = await request(noCenterServer.base, '/settings/keys/tavily', { method: 'PUT', body: { value: 'x' } })
   assert.equal(response.status, 503)
   assert.equal(response.payload.error, 'unavailable')

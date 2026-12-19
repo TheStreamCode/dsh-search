@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: '@local/dsh-search',
+  id: '@thestreamcode/dsh-search',
   factory(require) {
     const React = require('react')
     const { useCallback, useEffect, useRef, useState } = React
@@ -167,7 +167,17 @@ window.__ModuleLoader__.load({
   font-size: 12.5px;
   line-height: 1.5;
 }
-.qs-notice:empty { display: none; }
+.qs-notice:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  border: 0;
+  white-space: nowrap;
+}
 .qs-section { margin-bottom: 34px; }
 .qs-section-title { margin: 0 0 4px; font-family: var(--qs-serif); font-size: 20px; font-weight: 500; line-height: 1.25; letter-spacing: -0.005em; }
 .qs-section-note { margin: 0 0 12px; color: var(--dsw-alias-label-secondary); font-size: 12.5px; line-height: 1.5; }
@@ -250,18 +260,40 @@ window.__ModuleLoader__.load({
       const [pending, setPending] = useState(null)
       const [error, setError] = useState('')
       const [confirming, setConfirming] = useState(false)
+      const inputRef = useRef(null)
+      const removeRef = useRef(null)
+      const confirmRef = useRef(null)
+      useEffect(() => {
+        if (confirming) {
+          try { confirmRef.current?.focus() } catch { /* The key was removed. */ }
+        }
+      }, [confirming])
       const stored = provider.source === 'file'
-      const fromEnvironment = provider.source === 'env'
-      const statusText = provider.configured
-        ? stored
-          ? (provider.masked ? `Saved ${provider.masked}` : 'Saved')
-          : fromEnvironment ? 'From environment' : 'Configured'
-        : 'Not set'
+      const configured = provider.configured === true
+      const usable = configured && provider.usable !== false
+      const invalid = configured && provider.usable === false
+      const source = typeof provider.source === 'string' ? provider.source : ''
+      const sourceLabel = source === 'env'
+        ? 'From environment'
+        : source === 'project-env'
+          ? 'From project environment'
+          : source === 'user-env'
+            ? 'From user environment'
+            : 'Configured'
+      const statusText = !configured
+        ? 'Not set'
+        : invalid
+          ? 'Invalid key'
+          : stored
+            ? (provider.masked ? `Saved ${provider.masked}` : 'Saved')
+            : sourceLabel
       const note = stored
         ? 'Stored in the DSH credential center. Saving a new key replaces it.'
-        : fromEnvironment
-          ? `${provider.env} is set in the environment. A key saved here overrides it.`
-          : `Searches skip ${provider.name} until a key is saved or ${provider.env} is set.`
+        : invalid
+          ? `The configured ${provider.env} value cannot be sent as an API key. Save a valid printable ASCII key to replace it.`
+          : configured
+            ? `${provider.env} is set outside the DSH credential center. A key saved here overrides it.`
+            : `Searches skip ${provider.name} until a key is saved or ${provider.env} is set.`
       const saving = pending !== null
 
       const save = useCallback(async (event) => {
@@ -296,6 +328,9 @@ window.__ModuleLoader__.load({
           const payload = await apiRequest(`settings/keys/${provider.id}`, { method: 'DELETE' })
           setConfirming(false)
           onUpdated(payload.provider, `Saved ${provider.name} key removed.`)
+          window.requestAnimationFrame(() => {
+            try { inputRef.current?.focus() } catch { /* The page may have unmounted. */ }
+          })
         } catch (requestError) {
           setError(requestError?.message || 'The key could not be removed. Try again.')
         } finally {
@@ -307,12 +342,13 @@ window.__ModuleLoader__.load({
       return h('article', { className: 'qs-key', 'aria-labelledby': `qs-key-title-${provider.id}` },
         h('div', { className: 'qs-key-head' },
           h('h3', { id: `qs-key-title-${provider.id}`, className: 'qs-key-name' }, provider.name),
-          h('span', { className: `qs-status${provider.configured ? ' qs-status-on' : ''}` }, statusText),
+          h('span', { className: `qs-status${usable ? ' qs-status-on' : ''}` }, statusText),
         ),
         h('p', { className: 'qs-key-desc' }, PROVIDER_COPY[provider.id] || 'Search provider API key.'),
         h('p', { className: 'qs-key-meta' }, note),
         h('form', { className: 'qs-key-form', onSubmit: save },
           h('input', {
+            ref: inputRef,
             className: 'qs-input',
             type: 'password',
             value,
@@ -333,12 +369,14 @@ window.__ModuleLoader__.load({
             className: 'qs-primary',
             disabled: saving || !credentialCenter || value.trim().length === 0,
           }, pending === 'save' ? 'Saving…' : 'Save key'),
-          storedNow && !confirming
+          storedNow
             ? h('button', {
+                ref: removeRef,
                 type: 'button',
                 className: 'qs-link-button qs-danger-text',
+                'aria-expanded': confirming,
                 onClick: () => setConfirming(true),
-                disabled: saving,
+                disabled: saving || confirming,
               }, 'Remove saved key')
             : null,
         ),
@@ -346,6 +384,7 @@ window.__ModuleLoader__.load({
           ? h('div', { className: 'qs-confirm', role: 'group', 'aria-label': `Remove saved ${provider.name} key` },
               h('span', { className: 'qs-confirm-text' }, `Remove the saved ${provider.name} key?`),
               h('button', {
+                ref: confirmRef,
                 type: 'button',
                 className: 'qs-secondary qs-danger-text',
                 onClick: remove,
@@ -354,7 +393,12 @@ window.__ModuleLoader__.load({
               h('button', {
                 type: 'button',
                 className: 'qs-link-button',
-                onClick: () => setConfirming(false),
+                onClick: () => {
+                  setConfirming(false)
+                  window.requestAnimationFrame(() => {
+                    try { removeRef.current?.focus() } catch { /* The key was removed. */ }
+                  })
+                },
                 disabled: saving,
               }, 'Cancel'),
             )
@@ -369,6 +413,7 @@ window.__ModuleLoader__.load({
       const [loadError, setLoadError] = useState('')
       const [notice, setNotice] = useState('')
       const aliveRef = useRef(true)
+      const loadGenerationRef = useRef(0)
 
       useEffect(() => {
         aliveRef.current = true
@@ -376,16 +421,19 @@ window.__ModuleLoader__.load({
       }, [])
 
       const load = useCallback(async () => {
+        const generation = ++loadGenerationRef.current
         setLoading(true)
         setLoadError('')
         try {
           const payload = await apiRequest('settings')
-          if (!aliveRef.current) return
+          if (!aliveRef.current || generation !== loadGenerationRef.current) return
           setState(payload)
         } catch (error) {
-          if (aliveRef.current) setLoadError(error?.message || 'The Quick Search settings could not load.')
+          if (aliveRef.current && generation === loadGenerationRef.current) {
+            setLoadError(error?.message || 'The Quick Search settings could not load.')
+          }
         } finally {
-          if (aliveRef.current) setLoading(false)
+          if (aliveRef.current && generation === loadGenerationRef.current) setLoading(false)
         }
       }, [])
 
@@ -398,6 +446,9 @@ window.__ModuleLoader__.load({
       }, [notice])
 
       const onUpdated = useCallback((provider, message) => {
+        loadGenerationRef.current += 1
+        setLoading(false)
+        setLoadError('')
         setState((current) => current === null
           ? current
           : {
@@ -439,7 +490,7 @@ window.__ModuleLoader__.load({
                   h('span', { className: 'qs-order-num', 'aria-hidden': true }, String(index + 1)),
                   h('span', { className: 'qs-order-name' }, ENGINE_NAMES[id] || id),
                   h('span', { className: 'qs-order-detail' },
-                    keyed ? (provider.configured ? 'Key ready' : 'Needs a key') : 'No key needed'),
+                    keyed ? (provider.configured === true && provider.usable !== false ? 'Key ready' : 'Needs a key') : 'No key needed'),
                 )
               }),
             ),

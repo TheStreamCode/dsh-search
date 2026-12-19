@@ -155,6 +155,42 @@ assert.equal(fetchLog.some((line) => line.startsWith('lite.duckduckgo.com')), fa
 assert.equal(fetchLog.filter((line) => line.startsWith('www.bing.com')).length, 1)
 delete process.env.EXA_API_KEY
 
+// invalid environment keys are skipped before they can reach a header or error text
+process.env.EXA_API_KEY = 'SECRET_MARKER_12345\nLEAK'
+const malformedRuntime = search.createSearchRuntime({ get: () => undefined, logger: { warn() {} } }, { engines: ['exa'], cacheTtlSeconds: 0 })
+let malformedError = null
+try { await malformedRuntime.search('secret probe', {}) } catch (error) { malformedError = error }
+assert.ok(malformedError instanceof Error)
+assert.match(malformedError.message, /search failed \(exa: no API key\)/)
+assert.equal(malformedError.message.includes('SECRET_MARKER'), false)
+delete process.env.EXA_API_KEY
+
+// replacing a credential invalidates both cooldowns and cached answers
+process.env.EXA_API_KEY = 'fresh-exa-key'
+const invalidationFetches = []
+mockFetch((url) => {
+  invalidationFetches.push(url.hostname)
+  if (url.hostname === 'api.exa.ai') {
+    return json({ results: [{ url: 'https://exa.example/new', title: 'New credential result', highlights: ['h'] }] })
+  }
+  throw new Error('unexpected ' + url)
+})
+keyedRuntime.invalidate()
+const afterInvalidate = await keyedRuntime.search('bing result', { maxResults: 4 })
+assert.equal(afterInvalidate.sources[0].url, 'https://exa.example/new')
+assert.equal(invalidationFetches.filter((host) => host === 'api.exa.ai').length, 1)
+delete process.env.EXA_API_KEY
+
+let cacheFetches = 0
+mockFetch(() => { cacheFetches += 1; return html(ddgHtml) })
+const cacheInvalidationRuntime = search.createSearchRuntime({ get: () => undefined, logger: { warn() {} } }, { engines: ['ddg'], cacheTtlSeconds: 300 })
+await cacheInvalidationRuntime.search('cached check', {})
+await cacheInvalidationRuntime.search('cached check', {})
+assert.equal(cacheFetches, 1)
+cacheInvalidationRuntime.invalidate()
+await cacheInvalidationRuntime.search('cached check', {})
+assert.equal(cacheFetches, 2)
+
 // the credential center wins over the environment; cacheTtlSeconds: 0 disables caching
 process.env.EXA_API_KEY = 'env-key-ignored'
 const credentialFetches = []

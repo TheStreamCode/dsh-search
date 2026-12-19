@@ -1,6 +1,6 @@
 - insert:
     - id: dsh-search
-      name: '@local/dsh-search'
+      name: '@thestreamcode/dsh-search'
       config:
         engines:
           - exa

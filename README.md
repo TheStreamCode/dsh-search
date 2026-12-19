@@ -1,6 +1,7 @@
 # Quick Search: DeepSeek Harness plugin
 
 [![CI](https://github.com/TheStreamCode/dsh-search/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TheStreamCode/dsh-search/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/@thestreamcode/dsh-search)](https://www.npmjs.com/package/@thestreamcode/dsh-search)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4d6bfe.svg)](LICENSE)
 
 **Quick Search is an unofficial DeepSeek Harness plugin for small, free-first web search.** It replaces the former `dsh-free-search` bundle with one `ctx.web` search provider, three narrowly scoped tools, and a **Quick Search** sidebar page for API keys and engine settings. It keeps DSH's built-in `web_search`, `web_fetch`, and `http` fetch provider.
@@ -9,10 +10,10 @@
 
 | | |
 | --- | --- |
-| Package | `@local/dsh-search` 1.0.0 |
-| Distribution | Local plugin bundle in this private, pre-release repository; no npm package yet |
+| Package | `@thestreamcode/dsh-search` 1.1.0 |
+| Distribution | npm (`@thestreamcode/dsh-search`), with GitHub and release tarball fallbacks |
 | Type | DeepSeek Harness Host + Client plugin bundle |
-| Verified with | DSH `0.3.0-rc.3` Desktop on Windows 11 |
+| Verified with | DSH `0.3.0-rc.4` Desktop on Windows 11 |
 | Runtime dependencies | None |
 | Network calls | Configured search engines and the weather or scholar endpoints when those tools are used |
 | Sidebar page | **Quick Search**, id `search`, after Translator and Memory |
@@ -39,7 +40,7 @@ Open **Quick Search** in the DSH sidebar. The page reads the active plugin state
 - **Optional tools**: the three tools this plugin registers, with their enabled or disabled state from configuration.
 - **Cache summary**: the current in-memory cache lifetime.
 
-Saving a key calls `ctx.credentials.set(envName, value)`; the secret is stored and managed by the DSH credential center, not in plugin config, browser storage or the page's DOM. A saved key takes precedence over an environment variable with the same name. Removing it through the page removes only the stored key, so an environment fallback can apply again. Changes take effect on the next search without restarting the plugin.
+Saving a key calls `ctx.credentials.set(envName, value)`; the secret is persisted only by the DSH credential center, not in plugin config or browser storage. While it is being entered the password field necessarily holds it transiently in page memory, and the field is cleared after a successful save. A saved key takes precedence over an environment variable with the same name. Removing it through the page removes only the stored key, so an environment fallback can apply again. Changes invalidate cached answers and cooldowns and take effect on the next search without restarting the plugin.
 
 The Host half adds an authenticated, owner-only prefix route under `/api/dsh-search` using the same Web server auth as the other plugin pages. Requests from a non-owner Peer receive 403 before any credential metadata is read or written.
 
@@ -49,7 +50,7 @@ The Host half adds an authenticated, owner-only prefix route under `/api/dsh-sea
 | `PUT /api/dsh-search/settings/keys/<id>` | Save a key for `exa`, `tavily` or `brave` |
 | `DELETE /api/dsh-search/settings/keys/<id>` | Remove the stored key and report the resulting status |
 
-Responses contain only metadata (`configured`, `source`, optional `masked`). Submitted values are never echoed, returned, logged or placed in error messages. Keys are never returned by this API; search operations still resolve them inside the Host.
+Responses contain only metadata (`configured`, `source`, optional `masked`, and whether the value is header-safe). Submitted values are never echoed, returned, logged or placed in error messages. Keys are never returned by this API; search operations still resolve them inside the Host.
 
 The page is informational for engine order, tools and cache lifetime; those fields stay in the `dsh-search` row configuration described below. It does not rewrite profile configuration.
 
@@ -77,18 +78,36 @@ Select the provider once from DSH's Web search settings (`web.searchProvider: qu
 
 ## Requirements and compatibility
 
-- DeepSeek Harness `0.3.0-rc.3` (0.3.x); the package declares `engines.dsh: "^0.3.0-rc.3"`.
+- DeepSeek Harness `0.3.0-rc.4` (0.3.x); the package declares `engines.dsh: "^0.3.0-rc.4"`.
+- Node.js 24 or newer, as declared by `engines.node`; there are no runtime dependencies.
 - Verified in DSH Desktop on Windows 11. Other hosts and platforms have not been verified.
 - Network access is required for live search, weather and scholarly metadata. Keys are optional; DuckDuckGo Lite and Bing provide keyless search fallback.
 
 ## Install
 
-Open **Plugins** in DSH, choose **Add plugin**, and pick this folder from disk. When the plugin manager is available in a DSH session, install the bundle from the absolute path of this folder and enable the `dsh-search` row it creates. Then choose **Quick Search** as the web search provider and **http** as the fetch provider in DSH's Web search settings. There is no npm package, dependency or build step. The **Quick Search** sidebar entry appears alongside Translator and Memory.
+### From npm (recommended)
+
+1. Open **Plugins** in the DSH sidebar.
+2. Choose **Add plugin**.
+3. Enter the package name and start the installation:
+
+   ```text
+   @thestreamcode/dsh-search
+   ```
+
+4. Choose **Quick Search** as the web search provider and **http** as the fetch provider in DSH's Web search settings (`web.searchProvider: quick-search`, `web.fetchProvider: http`). The installed `desktop` profile already uses both values.
+5. Keep the installed bundle switched on. The **Quick Search** entry appears in the sidebar alongside Translator and Memory.
+
+The npm install is the updatable distribution. Opening **Plugins > Quick Search** asks DSH to check the registry for newer compatible versions; the bundle page has a **Versions** section with **Check again** and **Update**. Update replaces the installed version in place, without a manual uninstall. DSH reports when a reload or restart is needed. This is an on-demand registry check, not a background auto-install. pnpm's configured release-age policy can delay a just-published version; it becomes available when that window passes.
+
+### From source
+
+For local development, pick this folder from disk in **Add plugin**. Local-folder installs are not updatable through the npm **Versions** section, so switch to the npm package for updates. There is no build step or runtime dependency. For a `web` profile the same npm package can be installed from a terminal with `dsh plugin --profile web add @thestreamcode/dsh-search`.
 
 ## Limits
 
 - Keyless engines parse HTML and can rate-limit or change markup; the keyed engines are more reliable when their keys are available.
-- Each engine request times out after 8 seconds so a slow engine leaves room for fallback inside DSH's 30-second search deadline.
+- Each engine request times out after 8 seconds. A long chain of fallbacks can still reach DSH's overall search deadline, which cancels the request instead of waiting indefinitely.
 - Bing and DuckDuckGo may ignore recency in some regions or return fewer results.
 - Citation coverage depends on OpenAlex; references and citing papers are bounded to the requested limit.
 - Weather data is provided as-is by Open-Meteo.
@@ -97,7 +116,7 @@ Open **Plugins** in DSH, choose **Add plugin**, and pick this folder from disk. 
 
 ## Development
 
-Requires Node.js 24. There is nothing to install.
+Requires Node.js 24. There are no dependencies; scripts and tests ship in the npm package, so the same checks run from an unpacked release tarball.
 
 ```sh
 node scripts/check.mjs

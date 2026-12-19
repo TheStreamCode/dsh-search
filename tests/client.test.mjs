@@ -4,7 +4,7 @@ let captured = null
 globalThis.window = { __ModuleLoader__: { load(spec) { captured = spec } } }
 await import('../client.js')
 
-assert.equal(captured.id, '@local/dsh-search')
+assert.equal(captured.id, '@thestreamcode/dsh-search')
 
 let override = null
 let hookIndex = 0
@@ -66,9 +66,9 @@ const payload = {
   ok: true,
   credentialCenter: true,
   providers: [
-    { id: 'exa', name: 'Exa', env: 'EXA_API_KEY', configured: true, source: 'file', masked: '••••cdef' },
-    { id: 'tavily', name: 'Tavily', env: 'TAVILY_API_KEY', configured: true, source: 'env', masked: null },
-    { id: 'brave', name: 'Brave', env: 'BRAVE_API_KEY', configured: false, source: null, masked: null },
+    { id: 'exa', name: 'Exa', env: 'EXA_API_KEY', configured: true, source: 'file', masked: '••••cdef', usable: true },
+    { id: 'tavily', name: 'Tavily', env: 'TAVILY_API_KEY', configured: true, source: 'env', masked: null, usable: true },
+    { id: 'brave', name: 'Brave', env: 'BRAVE_API_KEY', configured: false, source: null, masked: null, usable: false },
   ],
   engines: ['exa', 'tavily', 'brave', 'ddg', 'bing'],
   allEngines: ['exa', 'tavily', 'brave', 'ddg', 'bing'],
@@ -131,5 +131,26 @@ assert.match(noCenter, /New Exa API key/)
 const noticed = render([payload, false, '', 'Brave key saved.'])
 assert.match(noticed, /Brave key saved\./)
 assert.match(noticed, /"role":"status"/)
+
+const invalid = render([{
+  ...payload,
+  providers: [
+    { ...payload.providers[0], source: 'env', masked: null, usable: false },
+    payload.providers[1],
+    payload.providers[2],
+  ],
+}, false, '', ''])
+assert.match(invalid, /Invalid key/)
+assert.match(invalid, /cannot be sent as an API key/)
+
+const fromDotenv = render([{
+  ...payload,
+  providers: [
+    payload.providers[0],
+    payload.providers[1],
+    { ...payload.providers[2], configured: true, source: 'project-env', usable: true },
+  ],
+}, false, '', ''])
+assert.match(fromDotenv, /From project environment/)
 
 console.log('quick search client smoke test: all assertions passed')

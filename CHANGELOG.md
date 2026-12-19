@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.1.0] - 2026-12-19
 
 ### Added
 
@@ -11,6 +11,15 @@ All notable changes to this project are documented here. The format follows [Kee
 - Authenticated settings routes under `/api/dsh-search`: `GET /settings`, `PUT /settings/keys/<id>` and `DELETE /settings/keys/<id>`. Responses contain credential metadata only; submitted values are never echoed or logged.
 - Client bundle manifest, sidebar registration and client smoke coverage.
 - Settings routes accept only the authenticated owner principal; non-owner Peers receive 403.
+
+### Security
+
+- Credential values are accepted only when they are printable ASCII without whitespace and no longer than 4096 characters. The same check protects environment and `.env` fallbacks; invalid values are skipped and resolved-key text is redacted from runtime errors.
+
+### Changed
+
+- Saving or removing a key now invalidates the in-memory result cache and any engine cooldowns. The settings page recognises `file`, `env`, `project-env` and `user-env` sources, labels unusable values, guards refresh/save races and restores focus around the remove confirmation.
+- The package is published as `@thestreamcode/dsh-search` with public npm metadata, trusted-publish workflow and registry installation documentation.
 
 ## [1.0.0] - 2026-12-18
 

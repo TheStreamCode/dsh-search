@@ -9,12 +9,14 @@ const read = (file) => readFileSync(path.join(ROOT, file), 'utf8').replace(/\r\n
 const pkg = JSON.parse(read('package.json'))
 const REPO = 'TheStreamCode/dsh-search'
 
-assert.equal(pkg.name, '@local/dsh-search')
+assert.equal(pkg.name, '@thestreamcode/dsh-search')
 assert.match(pkg.version, /^\d+\.\d+\.\d+$/)
 assert.equal(pkg.type, 'module')
 assert.equal(pkg.license, 'MIT')
-assert.equal(pkg.private, true)
-assert.equal(pkg.engines?.dsh, '^0.3.0-rc.3')
+assert.notEqual(pkg.private, true, 'publishable package')
+assert.equal(pkg.engines?.dsh, '^0.3.0-rc.4')
+assert.equal(pkg.engines?.node, '>=24')
+assert.equal(pkg.publishConfig?.access, 'public')
 assert.equal(pkg.repository?.url, `git+https://github.com/${REPO}.git`)
 assert.equal(pkg.bugs?.url, `https://github.com/${REPO}/issues`)
 assert.equal(pkg.homepage, `https://github.com/${REPO}#readme`)
@@ -44,9 +46,11 @@ const requiredFiles = [
   'lib/engines.js', 'lib/http.js', 'lib/keys.js', 'lib/search.js', 'lib/settings.js', 'lib/text.js',
   'lib/tools/define.js', 'lib/tools/format.js', 'lib/tools/quick-search.js', 'lib/tools/scholar.js', 'lib/tools/weather.js',
   'cordis.patch.yml', 'scripts/check.mjs', 'tests/search.test.mjs', 'tests/settings.test.mjs', 'tests/client.test.mjs',
+  '.github/workflows/publish.yml',
   '.github/workflows/ci.yml', '.github/ISSUE_TEMPLATE/bug_report.yml', '.github/pull_request_template.md',
 ]
 for (const file of requiredFiles) assert.ok(existsSync(path.join(ROOT, file)), `required file ${file}`)
+assert.ok(pkg.files.includes('.github'), 'npm tarball includes the check fixtures under .github')
 for (const entry of pkg.files) {
   if (entry.includes('*')) {
     const dir = path.dirname(entry)
@@ -74,7 +78,7 @@ for (const file of ['index.js', 'client.js', 'scripts/check.mjs', ...walk('lib')
 const patch = read('cordis.patch.yml')
 assert.match(patch, /^- insert:\s*$/m)
 assert.match(patch, /^\s+- id: dsh-search\s*$/m)
-assert.match(patch, /^\s+name: '@local\/dsh-search'\s*$/m)
+assert.match(patch, /^\s+name: '@thestreamcode\/dsh-search'\s*$/m)
 assert.match(patch, /cacheTtlSeconds: 300/)
 
 const engines = read('lib/engines.js')
@@ -86,7 +90,7 @@ assert.ok(searchSource.includes('DuckDuckGo') && searchSource.includes('Bing'), 
 
 const client = read('client.js')
 assert.equal((client.match(/window\.__ModuleLoader__\.load\(/g) ?? []).length, 1)
-assert.ok(client.includes("id: '@local/dsh-search'"))
+assert.ok(client.includes("id: '@thestreamcode/dsh-search'"))
 assert.ok(client.includes("name: 'sidebar.panellist'"))
 assert.ok(client.includes("name: 'main'"))
 assert.ok(client.includes("id: 'search'"))
