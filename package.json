@@ -1,6 +1,6 @@
 {
   "name": "@thestreamcode/dsh-search",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "type": "module",
   "description": "Free-first web search for DeepSeek Harness: keyed Exa, Tavily, and Brave with keyless DuckDuckGo and Bing fallback, optional search tools and a sidebar settings page.",
   "license": "MIT",
