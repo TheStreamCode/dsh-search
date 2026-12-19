@@ -4,13 +4,15 @@
 [![npm](https://img.shields.io/npm/v/@thestreamcode/dsh-search)](https://www.npmjs.com/package/@thestreamcode/dsh-search)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4d6bfe.svg)](LICENSE)
 
+![Quick Search cover: a pixel-art whale beneath a glowing mint magnifying glass](assets/cover.webp)
+
 **Quick Search is an unofficial DeepSeek Harness plugin for small, free-first web search.** It replaces the former `dsh-free-search` bundle with one `ctx.web` search provider, three narrowly scoped tools, and a **Quick Search** sidebar page for API keys and engine settings. It keeps DSH's built-in `web_search`, `web_fetch`, and `http` fetch provider.
 
 ## At a glance
 
 | | |
 | --- | --- |
-| Package | `@thestreamcode/dsh-search` 1.1.1 |
+| Package | `@thestreamcode/dsh-search` 1.1.2 |
 | Distribution | npm (`@thestreamcode/dsh-search`), with GitHub and release tarball fallbacks |
 | Type | DeepSeek Harness Host + Client plugin bundle |
 | Verified with | DSH `0.3.0-rc.4` Desktop on Windows 11 |
