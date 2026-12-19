@@ -12,7 +12,7 @@
 
 | | |
 | --- | --- |
-| Package | `@thestreamcode/dsh-search` 1.1.2 |
+| Package | `@thestreamcode/dsh-search` 1.2.0 |
 | Distribution | npm (`@thestreamcode/dsh-search`), with GitHub and release tarball fallbacks |
 | Type | DeepSeek Harness Host + Client plugin bundle |
 | Verified with | DSH `0.3.0-rc.4` Desktop on Windows 11 |
@@ -27,18 +27,21 @@
   1. `exa` (`EXA_API_KEY`) with Exa highlights and optional publication-date floor
   2. `tavily` (`TAVILY_API_KEY`) with native recency support
   3. `brave` (`BRAVE_API_KEY`) with native freshness support
-  4. `ddg` DuckDuckGo Lite (keyless)
-  5. `bing` Bing HTML (keyless)
+  4. `baidu` (`BAIDU_API_KEY`) through Baidu Qianfan Web Search (`baidu_search_v2`), with optional recency as a publication-date range
+  5. `ddg` DuckDuckGo Lite (keyless)
+  6. `bing` Bing HTML (keyless)
 - Keys resolve from the DSH credential center (`ctx.credentials.resolve(name)`) and then the process environment. Existing free-search credentials keep working because the variable names are unchanged. Engines without a key are skipped.
 - Failed or empty engines cool down in memory (30 seconds; 120 seconds for HTTP 401/402/429) and the next engine runs. Successful results are cached in memory (50 entries, five minutes by default). Nothing is written to disk except keys saved through the credential center.
 - `web_fetch` stays on the shipped `http` provider; there is no custom fetch stack.
+
+Baidu Qianfan is optional and useful for Chinese-language results. Create an API key in the Baidu Qianfan console and save it as `BAIDU_API_KEY` in the Quick Search page. Baidu's own quota, billing and usage terms apply.
 
 ## Quick Search settings page
 
 Open **Quick Search** in the DSH sidebar. The page reads the active plugin state and shows:
 
 - **Search order**: the configured engine order, with each keyed engine marked as key ready or needing a key, and keyless engines marked as needing no key.
-- **API keys**: one card for Exa, Tavily and Brave. Each card shows whether the key is not set, set in the environment, or saved in the DSH credential center (with the masked preview from `describe`). You can paste a key to save or replace it, and remove a saved key after an inline confirmation.
+- **API keys**: one card for Exa, Tavily, Brave and Baidu. Each card shows whether the key is not set, set in the environment, or saved in the DSH credential center (with the masked preview from `describe`). You can paste a key to save or replace it, and remove a saved key after an inline confirmation.
 - **Optional tools**: the three tools this plugin registers, with their enabled or disabled state from configuration.
 - **Cache summary**: the current in-memory cache lifetime.
 
@@ -49,7 +52,7 @@ The Host half adds an authenticated, owner-only prefix route under `/api/dsh-sea
 | Method and path | Purpose |
 | --- | --- |
 | `GET /api/dsh-search/settings` | Provider credential metadata, engine order, cache lifetime, tool state and credential-center availability |
-| `PUT /api/dsh-search/settings/keys/<id>` | Save a key for `exa`, `tavily` or `brave` |
+| `PUT /api/dsh-search/settings/keys/<id>` | Save a key for `exa`, `tavily`, `brave` or `baidu` |
 | `DELETE /api/dsh-search/settings/keys/<id>` | Remove the stored key and report the resulting status |
 
 Responses contain only metadata (`configured`, `source`, optional `masked`, and whether the value is header-safe). Submitted values are never echoed, returned, logged or placed in error messages. Keys are never returned by this API; search operations still resolve them inside the Host.
@@ -72,7 +75,7 @@ The `dsh-search` row accepts:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `engines` | `[exa, tavily, brave, ddg, bing]` | Ordered engine ids; unknown or duplicate ids are ignored. |
+| `engines` | `[exa, tavily, brave, baidu, ddg, bing]` | Ordered engine ids; unknown or duplicate ids are ignored. |
 | `cacheTtlSeconds` | `300` | In-memory result cache lifetime; `0` disables caching. |
 | `disabledTools` | `[]` | Tool names to skip: `quick_search`, `weather`, `scholar`. |
 
@@ -110,6 +113,7 @@ For local development, pick this folder from disk in **Add plugin**. Local-folde
 
 - Keyless engines parse HTML and can rate-limit or change markup; the keyed engines are more reliable when their keys are available.
 - Each engine request times out after 8 seconds. A long chain of fallbacks can still reach DSH's overall search deadline, which cancels the request instead of waiting indefinitely.
+- Baidu Qianfan queries are truncated by Baidu to 72 characters (double-width characters count twice), and its recency filter applies to publication dates. Availability, quota and results are governed by Baidu.
 - Bing and DuckDuckGo may ignore recency in some regions or return fewer results.
 - Citation coverage depends on OpenAlex; references and citing papers are bounded to the requested limit.
 - Weather data is provided as-is by Open-Meteo.

@@ -89,9 +89,11 @@ async function request(base, path, { method = 'GET', body, raw, principal } = {}
 const previousExa = process.env.EXA_API_KEY
 const previousTavily = process.env.TAVILY_API_KEY
 const previousBrave = process.env.BRAVE_API_KEY
+const previousBaidu = process.env.BAIDU_API_KEY
 process.env.EXA_API_KEY = 'test-env-exa-00000000'
 delete process.env.TAVILY_API_KEY
 delete process.env.BRAVE_API_KEY
+delete process.env.BAIDU_API_KEY
 
 try {
   const credentials = createCredentialStore()
@@ -116,7 +118,7 @@ try {
   assert.equal(response.payload.ok, true)
   assert.equal(response.payload.credentialCenter, true)
   assert.deepEqual(response.payload.engines, ['brave', 'ddg', 'bing'])
-  assert.deepEqual(response.payload.allEngines, ['exa', 'tavily', 'brave', 'ddg', 'bing'])
+  assert.deepEqual(response.payload.allEngines, ['exa', 'tavily', 'brave', 'baidu', 'ddg', 'bing'])
   assert.equal(response.payload.cacheTtlSeconds, 120)
   assert.deepEqual(response.payload.tools, [
     { name: 'quick_search', enabled: true },
@@ -125,8 +127,10 @@ try {
   ])
   const exaBefore = response.payload.providers.find((provider) => provider.id === 'exa')
   const tavilyBefore = response.payload.providers.find((provider) => provider.id === 'tavily')
+  const baiduBefore = response.payload.providers.find((provider) => provider.id === 'baidu')
   assert.deepEqual(exaBefore, { id: 'exa', name: 'Exa', env: 'EXA_API_KEY', configured: true, source: 'env', masked: null, usable: true })
   assert.deepEqual(tavilyBefore, { id: 'tavily', name: 'Tavily', env: 'TAVILY_API_KEY', configured: false, source: null, masked: null, usable: false })
+  assert.deepEqual(baiduBefore, { id: 'baidu', name: 'Baidu', env: 'BAIDU_API_KEY', configured: false, source: null, masked: null, usable: false })
   assert.equal(JSON.stringify(response.payload).includes('test-env-exa-00000000'), false, 'never returns an environment value')
 
   const tavilyKey = 'tvly-test-only-123456'
@@ -162,6 +166,19 @@ try {
   assert.equal(response.payload.provider.configured, false)
   assert.equal(response.payload.provider.source, null)
 
+  const baiduKey = 'bce-v3-test-only-baidu-key'
+  response = await request(base, '/settings/keys/baidu', { method: 'PUT', body: { value: baiduKey } })
+  assert.equal(response.status, 200)
+  assert.equal(response.payload.provider.id, 'baidu')
+  assert.equal(response.payload.provider.name, 'Baidu')
+  assert.equal(response.payload.provider.env, 'BAIDU_API_KEY')
+  assert.equal(response.payload.provider.configured, true)
+  assert.equal(credentials.stored.get('BAIDU_API_KEY'), baiduKey)
+  assert.equal(JSON.stringify(response.payload).includes(baiduKey), false)
+  response = await request(base, '/settings/keys/baidu', { method: 'DELETE' })
+  assert.equal(response.status, 200)
+  assert.equal(response.payload.provider.configured, false)
+
   // malformed requests and validation never reach a credential write
   response = await request(base, '/settings/keys/exa', { method: 'PUT', body: { value: '   ' } })
   assert.equal(response.status, 400)
@@ -192,7 +209,7 @@ try {
   response = await request(base, '/other')
   assert.equal(response.status, 404)
 
-  for (const value of [tavilyKey, 'exa-test-only-abcdef', 'test-env-exa-00000000']) {
+  for (const value of [tavilyKey, baiduKey, 'exa-test-only-abcdef', 'test-env-exa-00000000']) {
     assert.equal(state.warnings.some((line) => line.includes(value)), false, 'warnings never contain key values')
   }
   assert.equal(state.warnings.some((line) => line.includes('test-env-exa-00000000')), false)
@@ -251,6 +268,8 @@ try {
   else process.env.EXA_API_KEY = previousExa
   if (previousTavily === undefined) delete process.env.TAVILY_API_KEY
   else process.env.TAVILY_API_KEY = previousTavily
-  if (previousBrave === undefined) delete process.env.BRAVE_API_KEY
-  else process.env.BRAVE_API_KEY = previousBrave
+if (previousBrave === undefined) delete process.env.BRAVE_API_KEY
+else process.env.BRAVE_API_KEY = previousBrave
+if (previousBaidu === undefined) delete process.env.BAIDU_API_KEY
+else process.env.BAIDU_API_KEY = previousBaidu
 }

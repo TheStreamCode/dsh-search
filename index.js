@@ -2,7 +2,7 @@
  * Quick Search, Host half.
  *
  * Registers one ctx.web search provider and keeps the built-in web_search/web_fetch
- * tools. Search tries configured keyed engines (Exa, Tavily, Brave) only when a
+ * tools. Search tries configured keyed engines (Exa, Tavily, Brave, Baidu) only when a
  * credential resolves, then falls back to keyless DuckDuckGo Lite and Bing.
  * Page fetching stays on DSH's shipped `http` provider.
  *

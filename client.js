@@ -11,12 +11,14 @@ window.__ModuleLoader__.load({
       exa: 'Semantic search. Tried first when a key is configured.',
       tavily: 'Agent-oriented search. Tried after Exa.',
       brave: 'Independent web index. Tried after Tavily.',
+      baidu: 'Baidu Qianfan web search, useful for Chinese-language results. Tried after Brave.',
     }
 
     const ENGINE_NAMES = {
       exa: 'Exa',
       tavily: 'Tavily',
       brave: 'Brave',
+      baidu: 'Baidu',
       ddg: 'DuckDuckGo',
       bing: 'Bing',
     }
@@ -535,7 +537,7 @@ window.__ModuleLoader__.load({
             h('header', { className: 'qs-header' },
               h('div', null,
                 h('h1', { className: 'qs-title' }, 'Quick Search'),
-                h('p', { className: 'qs-lede' }, 'Free-first web search for DeepSeek Harness. Add a provider key to try Exa, Tavily or Brave first; without keys, searches fall back to DuckDuckGo and Bing.'),
+                h('p', { className: 'qs-lede' }, 'Free-first web search for DeepSeek Harness. Add a provider key to try Exa, Tavily, Brave or Baidu first; without keys, searches fall back to DuckDuckGo and Bing.'),
               ),
               h('button', {
                 type: 'button',

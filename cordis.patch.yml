@@ -6,6 +6,7 @@
           - exa
           - tavily
           - brave
+          - baidu
           - ddg
           - bing
         cacheTtlSeconds: 300

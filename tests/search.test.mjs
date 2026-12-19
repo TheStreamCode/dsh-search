@@ -68,6 +68,18 @@ await (async () => {
     if (url.hostname === 'api.exa.ai') return json({ results: [{ url: 'https://exa.example/1', title: 'Exa hit', highlights: ['Exa snippet'], publishedDate: '2026-12-10' }] })
     if (url.hostname === 'api.tavily.com') return json({ results: [{ url: 'https://tavily.example/1', title: 'Tavily hit', content: 'Tavily content' }] })
     if (url.hostname === 'api.search.brave.com') return json({ web: { results: [{ url: 'https://brave.example/1', title: 'Brave hit', description: 'Brave snippet', page_age: '2026-12-11' }] } })
+    if (url.hostname === 'qianfan.baidubce.com') {
+      const body = JSON.parse(init.body)
+      if (body.messages[0].content === 'baidu-api-error') return json({ code: 216003, message: 'Authentication error', request_id: 'req-error' })
+      return json({
+        request_id: 'req-baidu',
+        references: [
+          { id: 1, title: 'Baidu hit', url: 'https://baidu.example/1', snippet: 'Baidu snippet', content: 'Baidu long content', date: '2026-12-13', type: 'web' },
+          { id: 2, title: 'Baidu fallback', url: 'https://baidu.example/2', content: 'Baidu content fallback', date: '2026-12-14', type: 'web' },
+          { id: 3, title: 'Baidu image', url: 'https://baidu.example/image', type: 'image' },
+        ],
+      })
+    }
     throw new Error('unexpected ' + url)
   })
   const exa = await engines.runEngine('exa', { query: 'q', maxResults: 5, recency: 'week' }, { key: 'k-exa' })
@@ -90,7 +102,42 @@ await (async () => {
   assert.equal(captured.init.headers['x-subscription-token'], 'k-br')
   assert.equal(brave.sources[0].snippet, 'Brave snippet')
   assert.equal(brave.sources[0].publishedAt, '2026-12-11')
+
+  const baidu = await engines.runEngine('baidu', { query: '中文 query', maxResults: 4, recency: 'week' }, { key: 'k-bd' })
+  assert.equal(captured.url, 'https://qianfan.baidubce.com/v2/ai_search/web_search')
+  assert.equal(captured.init.method, 'POST')
+  assert.equal(captured.init.headers.authorization, 'Bearer k-bd')
+  const baiduBody = JSON.parse(captured.init.body)
+  assert.deepEqual(baiduBody.messages, [{ role: 'user', content: '中文 query' }])
+  assert.equal(baiduBody.search_source, 'baidu_search_v2')
+  assert.deepEqual(baiduBody.resource_type_filter, [{ type: 'web', top_k: 4 }])
+  assert.match(baiduBody.search_filter.range.page_time.gte, /^\d{4}-\d{2}-\d{2}$/)
+  assert.match(baiduBody.search_filter.range.page_time.lt, /^\d{4}-\d{2}-\d{2}$/)
+  assert.equal(baidu.sources.length, 2, 'image references are ignored')
+  assert.equal(baidu.sources[0].url, 'https://baidu.example/1')
+  assert.equal(baidu.sources[0].snippet, 'Baidu snippet')
+  assert.equal(baidu.sources[0].publishedAt, '2026-12-13')
+  assert.equal(baidu.sources[1].snippet, 'Baidu content fallback')
+
+  const baiduNoRecency = await engines.runEngine('baidu', { query: 'plain', maxResults: 2 }, { key: 'k-bd' })
+  assert.equal(JSON.parse(captured.init.body).search_filter, undefined)
+  assert.equal(baiduNoRecency.sources.length, 2)
+  await assert.rejects(
+    () => engines.runEngine('baidu', { query: 'baidu-api-error', maxResults: 2 }, { key: 'k-bd' }),
+    /Baidu API error: Authentication error/,
+  )
 })()
+
+// Baidu participates in the normal keyed runtime and key resolution.
+process.env.BAIDU_API_KEY = 'env-baidu-key'
+mockFetch((url, init) => {
+  if (url.hostname === 'qianfan.baidubce.com') return json({ references: [{ title: 'Baidu live', url: 'https://baidu.example/live', snippet: 'live', type: 'web' }] })
+  throw new Error('unexpected ' + url)
+})
+const baiduRuntime = search.createSearchRuntime({ get: () => undefined, logger: { warn() {} } }, { engines: ['baidu'], cacheTtlSeconds: 0 })
+const baiduLive = await baiduRuntime.search('中文搜索', { maxResults: 2 })
+assert.equal(baiduLive.sources[0].url, 'https://baidu.example/live')
+delete process.env.BAIDU_API_KEY
 
 // ---- runtime fallback, keys, cache, cooldown ----
 delete process.env.EXA_API_KEY
@@ -227,6 +274,7 @@ assert.equal(provider.title, 'Quick Search')
 assert.equal(provider.available(), true)
 assert.equal(typeof provider.search, 'function')
 assert.equal(provider.description.en.includes('DuckDuckGo'), true)
+assert.equal(provider.description.en.includes('Baidu'), true)
 
 // ---- tools ----
 const quick = quickMod.createQuickSearchTool({

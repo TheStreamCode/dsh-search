@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project uses [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-12-19
+
+### Added
+
+- Optional `baidu` search engine backed by Baidu Qianfan Web Search (`baidu_search_v2`), configured with `BAIDU_API_KEY` from the credential center or environment. It runs after Brave and before the keyless fallback, supports recency through a publication-date range, and has a Baidu API key card on the Quick Search page.
+
 ## [1.1.2] - 2026-12-19
 
 ### Added

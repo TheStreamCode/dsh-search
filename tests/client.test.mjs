@@ -69,9 +69,10 @@ const payload = {
     { id: 'exa', name: 'Exa', env: 'EXA_API_KEY', configured: true, source: 'file', masked: '••••cdef', usable: true },
     { id: 'tavily', name: 'Tavily', env: 'TAVILY_API_KEY', configured: true, source: 'env', masked: null, usable: true },
     { id: 'brave', name: 'Brave', env: 'BRAVE_API_KEY', configured: false, source: null, masked: null, usable: false },
+    { id: 'baidu', name: 'Baidu', env: 'BAIDU_API_KEY', configured: false, source: null, masked: null, usable: false },
   ],
-  engines: ['exa', 'tavily', 'brave', 'ddg', 'bing'],
-  allEngines: ['exa', 'tavily', 'brave', 'ddg', 'bing'],
+  engines: ['exa', 'tavily', 'brave', 'baidu', 'ddg', 'bing'],
+  allEngines: ['exa', 'tavily', 'brave', 'baidu', 'ddg', 'bing'],
   tools: [
     { name: 'quick_search', enabled: true },
     { name: 'weather', enabled: false },
@@ -113,6 +114,7 @@ assert.match(loaded, /Remove saved key/)
 assert.equal(loaded.split('Remove saved key').length - 1, 1, 'only a stored key can be removed')
 assert.match(loaded, /New Exa API key/)
 assert.match(loaded, /New Tavily API key/)
+assert.match(loaded, /New Baidu API key/)
 assert.match(loaded, /Save key/)
 assert.match(loaded, /"Optional tools"/)
 assert.match(loaded, /Disabled in configuration/)
@@ -122,6 +124,7 @@ assert.match(loaded, /cache is 5 minutes/)
 assert.match(loaded, /web\.searchProvider: quick-search/)
 assert.match(loaded, /"aria-label":"New Exa API key"/)
 assert.match(loaded, /"aria-label":"New Brave API key"/)
+assert.match(loaded, /"aria-label":"New Baidu API key"/)
 
 const noCenter = render([{ ...payload, credentialCenter: false }, false, '', ''])
 assert.match(noCenter, /credential center is unavailable in this profile/i)
