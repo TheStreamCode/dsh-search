@@ -14,10 +14,11 @@ All notable changes to this project are documented here. The format follows [Kee
 - Enforce the requested limit for scholar citations when OpenAlex returns more entries than requested.
 - Bound truncated text without splitting UTF-16 surrogate pairs, and do not decode numeric HTML entities into lone surrogates.
 - Report a tool skipped because its name is already registered, or because registration failed, as unavailable on the settings page.
+- Report a provider as unconfigured when the DSH credential center cannot describe it, instead of falling back to the process environment, so the settings page matches how searches resolve keys.
 
 ### Changed
 
-- Use Exa's current `contents.highlights: true` request, request published dates and strict publication-date filtering from Tavily when recency is selected, and clarify README limits for timeouts, recency, engine-list validation, cache TTL clamping and credential sources.
+- Use Exa's current `contents.highlights: true` request, request published dates from Tavily and apply strict publication-date filtering only for `day` and `week` recency (undated pages may appear for `month` and `year`), and clarify README limits for timeouts, recency, engine-list validation, cache TTL handling and credential sources.
 
 ## [1.2.0] - 2026-12-19
 

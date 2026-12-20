@@ -280,6 +280,26 @@ try {
   assert.equal(response.status, 503)
   await new Promise((resolve) => noCenterServer.server.close(resolve))
 
+  // A credential service that cannot describe a provider must not let the page claim
+  // an environment key: searches resolve through that service, not process.env.
+  const brokenDescribe = makeHarness({
+    credentials: {
+      async describe() { throw new Error('credential metadata unavailable') },
+      async set() {},
+      async unset() {},
+    },
+    config: {},
+  })
+  const brokenDescribeServer = await start(brokenDescribe)
+  response = await request(brokenDescribeServer.base, '/settings')
+  assert.equal(response.status, 200)
+  assert.equal(response.payload.credentialCenter, true)
+  const brokenExa = response.payload.providers.find((provider) => provider.id === 'exa')
+  assert.deepEqual(brokenExa, {
+    id: 'exa', name: 'Exa', env: 'EXA_API_KEY', configured: false, source: null, masked: null, usable: false,
+  }, 'a describe failure never falls back to a process-environment key')
+  await new Promise((resolve) => brokenDescribeServer.server.close(resolve))
+
   // A tool whose name is already registered is skipped and reported as unavailable, not enabled.
   const conflict = makeHarness({
     credentials,

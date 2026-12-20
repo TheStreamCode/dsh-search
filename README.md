@@ -76,7 +76,7 @@ The `dsh-search` row accepts:
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `engines` | `[exa, tavily, brave, baidu, ddg, bing]` | Ordered engine ids; unknown or duplicate ids are ignored. An empty list or one with no known id falls back to this default order. |
-| `cacheTtlSeconds` | `300` | In-memory result cache lifetime in seconds, rounded and clamped to 0-86400; `0` disables caching. Missing or invalid values use the default. |
+| `cacheTtlSeconds` | `300` | In-memory result cache lifetime in seconds. Numeric values are rounded and clamped to 0-86400; `0` disables caching. Missing, blank or non-numeric values use the default. |
 | `disabledTools` | `[]` | Tool names to skip: `quick_search`, `weather`, `scholar`. |
 
 Select the provider once from DSH's Web search settings (`web.searchProvider: quick-search`) and keep the shipped HTTP fetch (`web.fetchProvider: http`). The installed `desktop` profile already uses both values. The plugin does not rewrite profile configuration at activation. API keys are not part of this config row; manage them through the Quick Search page or the DSH credential center.
@@ -115,6 +115,7 @@ For local development, pick this folder from disk in **Add plugin**. Local-folde
 - Each engine HTTP attempt times out after 8 seconds. DuckDuckGo Lite retries once, after a 250 ms pause on an empty page or immediately on HTTP 429/5xx, so a long chain of fallbacks can still reach DSH's overall search deadline (30 seconds by default), which cancels the request instead of waiting indefinitely. The provider caps a search at 20 results; `quick_search` returns at most 10 and `web_search` normally requests at most 10.
 - Baidu Qianfan queries are truncated by Baidu to 72 characters (double-width characters count twice), and its recency filter applies to publication dates. Availability, quota and results are governed by Baidu.
 - Bing ignores recency; DuckDuckGo Lite sends its `df` filter but may ignore it or return fewer results in some regions.
+- Tavily recency: undated pages are excluded for `day` and `week`, and may appear for `month` and `year`.
 - Citation coverage depends on OpenAlex; references and citing papers are bounded to the requested limit (1-15).
 - Weather data is provided as-is by Open-Meteo; the forecast is 1-7 days.
 - Returned web content is external and untrusted; tools label it as data, not instructions.

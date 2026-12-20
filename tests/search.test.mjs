@@ -126,11 +126,24 @@ await (async () => {
 
   const tavily = await engines.runEngine('tavily', { query: 'q', maxResults: 3, recency: 'day' }, { key: 'k-tv' })
   assert.equal(captured.init.headers.authorization, 'Bearer k-tv')
-  const tavilyBody = JSON.parse(captured.init.body)
-  assert.equal(tavilyBody.time_range, 'day')
-  assert.equal(tavilyBody.filter_by_published_date, true, 'Tavily drops undated results when recency is requested')
-  assert.equal(tavilyBody.include_published_date, true)
+  const tavilyDay = JSON.parse(captured.init.body)
+  assert.equal(tavilyDay.time_range, 'day')
+  assert.equal(tavilyDay.filter_by_published_date, true, 'day recency drops undated results')
+  assert.equal(tavilyDay.include_published_date, true)
   assert.equal(tavily.sources[0].snippet, 'Tavily content')
+  const tavilyWeek = await engines.runEngine('tavily', { query: 'q', maxResults: 3, recency: 'week' }, { key: 'k-tv' })
+  const tavilyWeekBody = JSON.parse(captured.init.body)
+  assert.equal(tavilyWeekBody.time_range, 'week')
+  assert.equal(tavilyWeekBody.filter_by_published_date, true, 'week recency stays strict')
+  assert.equal(tavilyWeek.sources[0].url, 'https://tavily.example/1')
+  for (const recency of ['month', 'year']) {
+    const tavilyWide = await engines.runEngine('tavily', { query: 'q', maxResults: 3, recency }, { key: 'k-tv' })
+    const tavilyWideBody = JSON.parse(captured.init.body)
+    assert.equal(tavilyWideBody.time_range, recency)
+    assert.equal(tavilyWideBody.include_published_date, true)
+    assert.equal(tavilyWideBody.filter_by_published_date, undefined, `${recency} recency keeps undated results`)
+    assert.equal(tavilyWide.sources[0].url, 'https://tavily.example/1')
+  }
   await engines.runEngine('tavily', { query: 'q', maxResults: 1 }, { key: 'k-tv' })
   const tavilyNoRecency = JSON.parse(captured.init.body)
   assert.equal(tavilyNoRecency.time_range, undefined)
@@ -167,7 +180,7 @@ await (async () => {
     () => engines.runEngine('baidu', { query: 'baidu-api-error', maxResults: 2 }, { key: 'k-bd' }),
     /Baidu API error: Authentication error/,
   )
-  assert.equal(keyedRedirects.length, 7)
+  assert.equal(keyedRedirects.length, 10)
   assert.ok(keyedRedirects.every((mode) => mode === 'error'), 'keyed engines never follow redirects')
 })()
 
