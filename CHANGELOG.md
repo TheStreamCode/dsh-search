@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Normalize Brave result titles and snippets to plain text (request `text_decorations=false`) and refuse redirects on the Brave request, like the other keyed engines.
+- Resolve DuckDuckGo Lite redirect targets without decoding `uddg` twice, preserving encoded path and query separators.
+- Treat the DSH credential service as authoritative when present: read the process environment directly only in profiles without a credential service, consistent with the credential center's launch-time snapshot and status display.
+- Apply defaults for missing, null, empty or non-numeric integer settings instead of clamping them to the minimum; missing weather measurements and codes render as unavailable rather than zero or clear sky.
+- Keep all weather HTTP attempts within the tool timeout budget and accept malformed upstream result entries without discarding valid ones.
+- Enforce the requested limit for scholar citations when OpenAlex returns more entries than requested.
+- Bound truncated text without splitting UTF-16 surrogate pairs, and do not decode numeric HTML entities into lone surrogates.
+- Report a tool skipped because its name is already registered, or because registration failed, as unavailable on the settings page.
+
+### Changed
+
+- Use Exa's current `contents.highlights: true` request, request published dates and strict publication-date filtering from Tavily when recency is selected, and clarify README limits for timeouts, recency, engine-list validation, cache TTL clamping and credential sources.
+
 ## [1.2.0] - 2026-12-19
 
 ### Added

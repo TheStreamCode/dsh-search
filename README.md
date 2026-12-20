@@ -30,8 +30,8 @@
   4. `baidu` (`BAIDU_API_KEY`) through Baidu Qianfan Web Search (`baidu_search_v2`), with optional recency as a publication-date range
   5. `ddg` DuckDuckGo Lite (keyless)
   6. `bing` Bing HTML (keyless)
-- Keys resolve from the DSH credential center (`ctx.credentials.resolve(name)`) and then the process environment. Existing free-search credentials keep working because the variable names are unchanged. Engines without a key are skipped.
-- Failed or empty engines cool down in memory (30 seconds; 120 seconds for HTTP 401/402/429) and the next engine runs. Successful results are cached in memory (50 entries, five minutes by default). Nothing is written to disk except keys saved through the credential center.
+- Keys resolve through the DSH credential center (`ctx.credentials.resolve(name)`), which layers its stored file, launch environment, project `.env` and harness-home `.env`. Only when no credential service is available does the plugin read the process environment directly. Existing free-search credentials keep working because the variable names are unchanged. Engines without a usable key are skipped; invalid or header-unsafe values are never sent.
+- Failed or empty engines cool down in memory (30 seconds; 120 seconds for HTTP 401/402/429) and the next engine runs. Cooling engines are skipped while a fresh engine remains; when every configured engine is cooling down, the next search tries the whole order again. Successful results are cached in memory (50 entries, five minutes by default). Nothing is written to disk except keys saved through the credential center.
 - `web_fetch` stays on the shipped `http` provider; there is no custom fetch stack.
 
 Baidu Qianfan is optional and useful for Chinese-language results. Create an API key in the Baidu Qianfan console and save it as `BAIDU_API_KEY` in the Quick Search page. Baidu's own quota, billing and usage terms apply.
@@ -42,7 +42,7 @@ Open **Quick Search** in the DSH sidebar. The page reads the active plugin state
 
 - **Search order**: the configured engine order, with each keyed engine marked as key ready or needing a key, and keyless engines marked as needing no key.
 - **API keys**: one card for Exa, Tavily, Brave and Baidu. Each card shows whether the key is not set, set in the environment, or saved in the DSH credential center (with the masked preview from `describe`). You can paste a key to save or replace it, and remove a saved key after an inline confirmation.
-- **Optional tools**: the three tools this plugin registers, with their enabled or disabled state from configuration.
+- **Optional tools**: the three tools this plugin offers, with their enabled or disabled state from configuration, or a skipped state when a tool name was already registered or registration failed.
 - **Cache summary**: the current in-memory cache lifetime.
 
 Saving a key calls `ctx.credentials.set(envName, value)`; the secret is persisted only by the DSH credential center, not in plugin config or browser storage. While it is being entered the password field necessarily holds it transiently in page memory, and the field is cleared after a successful save. A saved key takes precedence over an environment variable with the same name. Removing it through the page removes only the stored key, so an environment fallback can apply again. Changes invalidate cached answers and cooldowns and take effect on the next search without restarting the plugin.
@@ -75,8 +75,8 @@ The `dsh-search` row accepts:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `engines` | `[exa, tavily, brave, baidu, ddg, bing]` | Ordered engine ids; unknown or duplicate ids are ignored. |
-| `cacheTtlSeconds` | `300` | In-memory result cache lifetime; `0` disables caching. |
+| `engines` | `[exa, tavily, brave, baidu, ddg, bing]` | Ordered engine ids; unknown or duplicate ids are ignored. An empty list or one with no known id falls back to this default order. |
+| `cacheTtlSeconds` | `300` | In-memory result cache lifetime in seconds, rounded and clamped to 0-86400; `0` disables caching. Missing or invalid values use the default. |
 | `disabledTools` | `[]` | Tool names to skip: `quick_search`, `weather`, `scholar`. |
 
 Select the provider once from DSH's Web search settings (`web.searchProvider: quick-search`) and keep the shipped HTTP fetch (`web.fetchProvider: http`). The installed `desktop` profile already uses both values. The plugin does not rewrite profile configuration at activation. API keys are not part of this config row; manage them through the Quick Search page or the DSH credential center.
@@ -112,13 +112,14 @@ For local development, pick this folder from disk in **Add plugin**. Local-folde
 ## Limits
 
 - Keyless engines parse HTML and can rate-limit or change markup; the keyed engines are more reliable when their keys are available.
-- Each engine request times out after 8 seconds. A long chain of fallbacks can still reach DSH's overall search deadline, which cancels the request instead of waiting indefinitely.
+- Each engine HTTP attempt times out after 8 seconds. DuckDuckGo Lite retries once, after a 250 ms pause on an empty page or immediately on HTTP 429/5xx, so a long chain of fallbacks can still reach DSH's overall search deadline (30 seconds by default), which cancels the request instead of waiting indefinitely. The provider caps a search at 20 results; `quick_search` returns at most 10 and `web_search` normally requests at most 10.
 - Baidu Qianfan queries are truncated by Baidu to 72 characters (double-width characters count twice), and its recency filter applies to publication dates. Availability, quota and results are governed by Baidu.
-- Bing and DuckDuckGo may ignore recency in some regions or return fewer results.
-- Citation coverage depends on OpenAlex; references and citing papers are bounded to the requested limit.
-- Weather data is provided as-is by Open-Meteo.
+- Bing ignores recency; DuckDuckGo Lite sends its `df` filter but may ignore it or return fewer results in some regions.
+- Citation coverage depends on OpenAlex; references and citing papers are bounded to the requested limit (1-15).
+- Weather data is provided as-is by Open-Meteo; the forecast is 1-7 days.
 - Returned web content is external and untrusted; tools label it as data, not instructions.
-- Environment credential changes are only seen in `describe` after the credential provider re-reads them; if a key was set in the launching environment, removing the stored key returns to that environment fallback.
+- Since DSH 0.3.0-rc.2 the built-in Chat preset offers only `web_search` and `web_fetch`; `quick_search`, `weather` and `scholar` are available in Standard mode or in any preset and scope that includes them, not in Chat.
+- Saving or removing a key through the page clears cached answers and cooldowns. External credential edits (credential-file reload or `.env` changes) are picked up by later credential resolutions, but already-cached answers are not invalidated and expire normally. The DSH credential center's environment layer is a launch-time snapshot, so a variable exported after startup requires a restart; the direct `process.env` fallback used without a credential service is read per search.
 
 ## Development
 
@@ -129,7 +130,7 @@ node scripts/check.mjs
 node --test
 ```
 
-`npm run validate` runs both. The checks cover the manifest, client bundle shape, module syntax, docs and read-only settings metadata. The tests cover engine parsing, key resolution, fallback, cooldown, caching, cancellation, the HTTP layer and the settings routes with a fake credential store, plus a client smoke state. They do not need network access or real API keys. Please also check UI changes in a real DSH client, with the DSH version, operating system and window size in the pull request.
+`npm run validate` runs both. The checks cover the manifest, client bundle shape, module syntax, docs and read-only settings metadata. The tests cover engine parsing, malformed payload normalization, key resolution, fallback, cooldown, caching, cancellation, the HTTP layer, teardown and the settings routes with a fake credential store, plus a client smoke state. They do not need network access or real API keys. Please also check UI changes in a real DSH client, with the DSH version, operating system and window size in the pull request.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution scope and checks, [CHANGELOG.md](CHANGELOG.md) for release history and [SECURITY.md](SECURITY.md) for private vulnerability reports.
 
