@@ -23,12 +23,23 @@ function html(body, status = 200) { return new Response(body, { status, headers:
 
 // ---- text helpers ----
 assert.equal(text.decodeEntities('A &amp; B &#x1F600; &#65; &quot;q&quot;'), 'A & B 😀 A "q"')
+assert.equal(text.decodeEntities('&#xD800;'), '&#xD800;', 'surrogate numeric references are not decoded to invalid UTF-16')
 assert.equal(text.stripHtml('<b>Hello</b> <i>world</i>'), 'Hello world')
 assert.equal(text.htmlToText('<html><head><style>x</style></head><body><script>bad()</script><p>Nice &amp; clean</p></body></html>'), 'Nice & clean')
 assert.equal(text.truncate('abcdefghij', 5), 'abcd…')
+assert.equal(text.truncate('😀x', 2), '…', 'truncate must not leave a lone high surrogate')
+assert.equal(text.truncate('a😀x', 3), 'a…')
+assert.equal(text.truncate('abc', 0), '')
 assert.equal(text.normalizeRecency('Week'), 'week')
+assert.equal(text.normalizeRecency(' Week '), 'week')
+assert.equal(text.normalizeRecency('   '), undefined)
 assert.throws(() => text.normalizeRecency('hour'), /recency must be one of/)
 assert.equal(text.clampInt('7', 3, 1, 5), 5)
+assert.equal(text.clampInt(null, 10, 1, 20), 10, 'null is missing, not zero')
+assert.equal(text.clampInt('', 300, 0, 86400), 300, 'an empty string is missing, not zero')
+assert.equal(text.clampInt('  ', 300, 0, 86400), 300)
+assert.equal(text.clampInt(true, 3, 1, 5), 3, 'booleans are not numbers')
+assert.equal(text.clampInt([], 3, 1, 5), 3, 'arrays are not numbers')
 
 // ---- DDG + Bing parsers ----
 const ddgHtml = `<html><body><table>
@@ -46,6 +57,11 @@ assert.equal(ddgParsed[1].url, 'https://example.org/b')
 const ddgResult = engines.finalizeSources(ddgParsed, 1)
 assert.equal(ddgResult.sources.length, 1)
 assert.equal(ddgResult.truncated, false)
+// URLSearchParams already decodes uddg once; decoding twice corrupts escaped separators.
+const ddgEncoded = engines.parseDdgLite(`<a class="result-link" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2F%3Fq%3Da%2526b">Encoded</a>`)
+assert.equal(ddgEncoded[0].url, 'https://example.com/?q=a%26b')
+const ddgEncodedPath = engines.parseDdgLite(`<a class="result-link" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2F%2541">Path</a>`)
+assert.equal(ddgEncodedPath[0].url, 'https://example.com/%41')
 
 const bingTarget = 'https://docs.example.com/page?x=1'
 const bingB64 = Buffer.from(bingTarget).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
@@ -59,15 +75,29 @@ assert.equal(engines.looksRelevant('docker network', [{ title: 'Docker networkin
 assert.equal(engines.looksRelevant('docker network', [{ title: 'Recipe', url: 'https://x.example', snippet: 'cooking' }]), false)
 assert.equal(engines.parseBing(bingHtml.replace('https://www.bing.com/ck/a', '/ck/a'))[0].url, bingTarget)
 assert.equal(engines.finalizeSources([{ url: 'https://example.com/a#part' }, { url: 'https://example.com/a' }], 5).sources.length, 1)
+const invalidSources = engines.finalizeSources([
+  { url: 'javascript:alert(1)', title: 'Script' },
+  { url: 'ftp://example.com/a' },
+  { url: 'not a url' },
+  { url: 'https://Example.com:443/a#one', title: 'One' },
+  { url: 'https://example.com/a', title: 'Two' },
+  { url: 'https://example.com/b', title: '' },
+], 5)
+assert.deepEqual(invalidSources.sources, [
+  { url: 'https://example.com/a', title: 'One' },
+  { url: 'https://example.com/b' },
+], 'invalid protocols and duplicates are dropped in order; an empty title is omitted')
 
 // ---- keyed engines direct ----
 let captured = null
+const keyedRedirects = []
 await (async () => {
   mockFetch((url, init) => {
     captured = { url: url.toString(), init }
-    if (url.hostname === 'api.exa.ai') return json({ results: [{ url: 'https://exa.example/1', title: 'Exa hit', highlights: ['Exa snippet'], publishedDate: '2026-12-10' }] })
+    keyedRedirects.push(init.redirect)
+    if (url.hostname === 'api.exa.ai') return json({ results: [null, 'junk', { url: 'https://exa.example/1', title: 'Exa hit', highlights: ['Exa snippet'], publishedDate: '2026-12-10' }] })
     if (url.hostname === 'api.tavily.com') return json({ results: [{ url: 'https://tavily.example/1', title: 'Tavily hit', content: 'Tavily content' }] })
-    if (url.hostname === 'api.search.brave.com') return json({ web: { results: [{ url: 'https://brave.example/1', title: 'Brave hit', description: 'Brave snippet', page_age: '2026-12-11' }] } })
+    if (url.hostname === 'api.search.brave.com') return json({ web: { results: [{ url: 'https://brave.example/1', title: 'Brave <strong>hit</strong>', description: '<strong>Brave</strong> snippet &amp; more', page_age: '2026-12-11' }] } })
     if (url.hostname === 'qianfan.baidubce.com') {
       const body = JSON.parse(init.body)
       if (body.messages[0].content === 'baidu-api-error') return json({ code: 216003, message: 'Authentication error', request_id: 'req-error' })
@@ -88,19 +118,30 @@ await (async () => {
   const exaBody = JSON.parse(captured.init.body)
   assert.equal(exaBody.numResults, 5)
   assert.ok(exaBody.startPublishedDate)
+  assert.equal(exaBody.contents.highlights, true, 'current Exa highlights request')
+  assert.equal(exa.sources.length, 1, 'malformed result entries are ignored')
   assert.equal(exa.sources[0].url, 'https://exa.example/1')
   assert.equal(exa.sources[0].snippet, 'Exa snippet')
   assert.equal(exa.sources[0].publishedAt, '2026-12-10')
 
   const tavily = await engines.runEngine('tavily', { query: 'q', maxResults: 3, recency: 'day' }, { key: 'k-tv' })
   assert.equal(captured.init.headers.authorization, 'Bearer k-tv')
-  assert.equal(JSON.parse(captured.init.body).time_range, 'day')
+  const tavilyBody = JSON.parse(captured.init.body)
+  assert.equal(tavilyBody.time_range, 'day')
+  assert.equal(tavilyBody.filter_by_published_date, true, 'Tavily drops undated results when recency is requested')
+  assert.equal(tavilyBody.include_published_date, true)
   assert.equal(tavily.sources[0].snippet, 'Tavily content')
+  await engines.runEngine('tavily', { query: 'q', maxResults: 1 }, { key: 'k-tv' })
+  const tavilyNoRecency = JSON.parse(captured.init.body)
+  assert.equal(tavilyNoRecency.time_range, undefined)
+  assert.equal(tavilyNoRecency.filter_by_published_date, undefined)
 
   const brave = await engines.runEngine('brave', { query: 'q', maxResults: 4, recency: 'week' }, { key: 'k-br' })
   assert.equal(captured.url.includes('freshness=pw'), true)
+  assert.equal(captured.url.includes('text_decorations=false'), true)
   assert.equal(captured.init.headers['x-subscription-token'], 'k-br')
-  assert.equal(brave.sources[0].snippet, 'Brave snippet')
+  assert.equal(brave.sources[0].title, 'Brave hit', 'Brave decoration markup is removed')
+  assert.equal(brave.sources[0].snippet, 'Brave snippet & more', 'Brave decoration markup and entities are cleaned')
   assert.equal(brave.sources[0].publishedAt, '2026-12-11')
 
   const baidu = await engines.runEngine('baidu', { query: '中文 query', maxResults: 4, recency: 'week' }, { key: 'k-bd' })
@@ -126,7 +167,16 @@ await (async () => {
     () => engines.runEngine('baidu', { query: 'baidu-api-error', maxResults: 2 }, { key: 'k-bd' }),
     /Baidu API error: Authentication error/,
   )
+  assert.equal(keyedRedirects.length, 7)
+  assert.ok(keyedRedirects.every((mode) => mode === 'error'), 'keyed engines never follow redirects')
 })()
+
+// Malformed payload shapes and entries do not throw: they produce empty or partial results.
+mockFetch(() => json({ results: 'not-an-array', web: null, references: 'not-an-array' }))
+for (const id of ['exa', 'tavily', 'brave', 'baidu']) {
+  const malformed = await engines.runEngine(id, { query: 'q', maxResults: 3 }, { key: 'k-malformed' })
+  assert.deepEqual(malformed.sources, [], `${id}: malformed result lists are ignored`)
+}
 
 // Baidu participates in the normal keyed runtime and key resolution.
 process.env.BAIDU_API_KEY = 'env-baidu-key'
@@ -202,6 +252,20 @@ assert.equal(fetchLog.some((line) => line.startsWith('lite.duckduckgo.com')), fa
 assert.equal(fetchLog.filter((line) => line.startsWith('www.bing.com')).length, 1)
 delete process.env.EXA_API_KEY
 
+// When every configured engine is cooling down, the next search retries the order instead of failing immediately.
+process.env.EXA_API_KEY = 'retry-after-cooldown-key'
+let singleEngineAttempts = 0
+mockFetch((url) => {
+  singleEngineAttempts += 1
+  if (url.hostname === 'api.exa.ai') return json({ error: 'invalid key' }, 401)
+  throw new Error('unexpected ' + url)
+})
+const singleEngineRuntime = search.createSearchRuntime({ get: () => undefined, logger: { warn() {} } }, { engines: ['exa'], cacheTtlSeconds: 0 })
+await assert.rejects(() => singleEngineRuntime.search('all cooling one', {}), /search failed/)
+await assert.rejects(() => singleEngineRuntime.search('all cooling two', {}), /search failed/)
+assert.equal(singleEngineAttempts, 2, 'an all-cooling order is retried on the next search')
+delete process.env.EXA_API_KEY
+
 // invalid environment keys are skipped before they can reach a header or error text
 process.env.EXA_API_KEY = 'SECRET_MARKER_12345\nLEAK'
 const malformedRuntime = search.createSearchRuntime({ get: () => undefined, logger: { warn() {} } }, { engines: ['exa'], cacheTtlSeconds: 0 })
@@ -256,6 +320,36 @@ await credentialRuntime.search('credential query', {})
 assert.deepEqual(credentialFetches, ['Bearer credential-key', 'Bearer credential-key'])
 delete process.env.EXA_API_KEY
 
+// When a credential service exists it is authoritative; direct process.env reads are only the service-less fallback.
+process.env.EXA_API_KEY = 'env-exported-after-launch'
+let serviceFallbackFetches = 0
+mockFetch(() => {
+  serviceFallbackFetches += 1
+  return json({ results: [{ url: 'https://exa.example/unexpected', title: 'Unexpected', highlights: ['h'] }] })
+})
+const serviceWithoutKey = search.createSearchRuntime({
+  get: (name) => name === 'credentials' ? { async resolve() { return undefined } } : undefined,
+  logger: { warn() {} },
+}, { engines: ['exa'], cacheTtlSeconds: 0 })
+await assert.rejects(() => serviceWithoutKey.search('late env key', {}), /search failed \(exa: no API key\)/)
+assert.equal(serviceFallbackFetches, 0, 'a live credential service owns environment resolution')
+const serviceWithInvalidKey = search.createSearchRuntime({
+  get: (name) => name === 'credentials' ? { async resolve() { return { value: 'not a header-safe key' } } } : undefined,
+  logger: { warn() {} },
+}, { engines: ['exa'], cacheTtlSeconds: 0 })
+await assert.rejects(() => serviceWithInvalidKey.search('invalid credential', {}), /search failed \(exa: no API key\)/)
+assert.equal(serviceFallbackFetches, 0)
+delete process.env.EXA_API_KEY
+
+// engine list validation and numeric configuration defaults
+const normalizedRuntime = search.createSearchRuntime({ get: () => undefined, logger: { warn() {} } }, {
+  engines: [' nope ', 'EXA', 'exa', 3, 'ddg'],
+  cacheTtlSeconds: null,
+})
+assert.deepEqual(normalizedRuntime.engines, ['exa', 'ddg'])
+assert.equal(normalizedRuntime.cacheTtlSeconds, 300)
+assert.deepEqual(search.createSearchRuntime({ get: () => undefined, logger: { warn() {} } }, { engines: [] }).engines, [...engines.ENGINE_IDS])
+
 // caller cancellation propagates immediately with the caller's reason
 mockFetch((url, init) => new Promise((resolve, reject) => {
   init.signal.addEventListener('abort', () => reject(init.signal.reason ?? new Error('aborted')), { once: true })
@@ -275,6 +369,20 @@ assert.equal(provider.available(), true)
 assert.equal(typeof provider.search, 'function')
 assert.equal(provider.description.en.includes('DuckDuckGo'), true)
 assert.equal(provider.description.en.includes('Baidu'), true)
+let providerCall = null
+const providerStub = search.createSearchProvider({
+  engines: ['ddg'],
+  search: async (query, options, signal) => {
+    providerCall = { query, options, signal }
+    return { sources: [], truncated: false }
+  },
+})
+const providerSignal = new AbortController().signal
+await providerStub.search({ query: 'max check', maxResults: 7, llmProvider: 'deepseek-official' }, providerSignal)
+assert.equal(providerCall.query, 'max check')
+assert.equal(providerCall.options.maxResults, 7)
+assert.equal(providerCall.signal, providerSignal)
+assert.equal(providerStub.available(), true)
 
 // ---- tools ----
 const quick = quickMod.createQuickSearchTool({
@@ -318,6 +426,32 @@ assert.equal(wValue.text.includes('2026-12-18: 8.2°C to 13.4°C, slight rain, p
 mockFetch(() => json({ results: [] }))
 await assert.rejects(() => weather.execute({ location: 'Nowhere', days: 1 }, { signal: new AbortController().signal }), /location not found/)
 
+let nullWeatherUrl = ''
+mockFetch((url) => {
+  if (url.hostname === 'geocoding-api.open-meteo.com') return json({ results: [{ name: 'Nulltown', latitude: 0, longitude: 0 }] })
+  if (url.hostname === 'api.open-meteo.com') {
+    nullWeatherUrl = url.toString()
+    return json({
+      timezone: 'UTC',
+      current: { time: null, temperature_2m: null, apparent_temperature: null, relative_humidity_2m: null, weather_code: null, wind_speed_10m: null, precipitation: null },
+      daily: { time: ['2026-12-17'], weather_code: [null], temperature_2m_max: [null], temperature_2m_min: [null], precipitation_probability_max: [null] },
+    })
+  }
+  throw new Error('unexpected ' + url)
+})
+const nullWeather = await weather.execute({ location: 'Nulltown', days: null }, { signal: new AbortController().signal })
+assert.match(nullWeather.text, /n\/a/)
+assert.match(nullWeather.text, /unknown conditions/)
+assert.equal(nullWeather.text.includes('0.0°C'), false, 'missing measurements are not rendered as zero')
+assert.equal(nullWeather.text.includes('clear sky'), false, 'a missing weather code is not rendered as clear sky')
+assert.equal(new URL(nullWeatherUrl).searchParams.get('forecast_days'), '3', 'null days uses the default')
+
+mockFetch((url) => {
+  if (url.hostname === 'geocoding-api.open-meteo.com') return json({ results: [{ name: 'Bad', latitude: 0, longitude: 0 }] })
+  return json({ current: {}, daily: { time: 'not-an-array' } })
+})
+await assert.rejects(() => weather.execute({ location: 'Bad', days: 1 }, { signal: new AbortController().signal }), /incomplete forecast/)
+
 // ---- scholar ----
 const workMain = {
   id: 'https://openalex.org/W111', doi: 'https://doi.org/10.1234/test.1', title: 'Main Work', publication_year: 2024,
@@ -328,11 +462,12 @@ const workMain = {
 const ref222 = { id: 'https://openalex.org/W222', doi: 'https://doi.org/10.1234/ref.2', title: 'Reference Two', publication_year: 2020, authorships: [], cited_by_count: 5 }
 const ref333 = { id: 'https://openalex.org/W333', title: 'Reference Three', publication_year: 2021, authorships: [], cited_by_count: 1 }
 const cite999 = { id: 'https://openalex.org/W999', doi: 'https://doi.org/10.1234/cite.9', title: 'Citing Paper', publication_year: 2026, authorships: [{ author: { display_name: 'Jane Doe' } }], cited_by_count: 3, primary_location: { source: { display_name: 'Journal of Citations' } } }
+const cite1000 = { id: 'https://openalex.org/W1000', title: 'Second Citing Paper', publication_year: 2025, authorships: [], cited_by_count: 1 }
 let lastScholarUrl = ''
 mockFetch((url) => {
   lastScholarUrl = url.toString()
   if (url.pathname === '/works/https://doi.org/10.1234/test.1') return json(workMain)
-  if (url.pathname === '/works' && url.searchParams.get('filter') === 'cites:W111') return json({ results: [cite999] })
+  if (url.pathname === '/works' && url.searchParams.get('filter') === 'cites:W111') return json({ results: [cite999, cite1000] })
   if (url.pathname === '/works' && url.searchParams.get('filter')?.startsWith('openalex:')) return json({ results: [ref333, ref222] })
   if (url.pathname === '/works' && url.searchParams.get('search') === 'Main Work') return json({ results: [workMain] })
   if (url.pathname === '/works' && url.searchParams.get('search') === 'Missing') return json({ results: [] })
@@ -345,6 +480,9 @@ assert.equal(citeOut.text.includes('Papers citing "Main Work" (2024) - https://d
 assert.equal(citeOut.text.includes('Citing Paper (2026) - Jane Doe - Journal of Citations - cited by 3'), true)
 assert.equal(citeOut.text.includes('https://doi.org/10.1234/cite.9'), true)
 assert.equal(new URL(lastScholarUrl).searchParams.get('sort'), 'cited_by_count:desc')
+const limitedCites = await scholar.execute({ action: 'citations', work: '10.1234/test.1', limit: 1 }, { signal: new AbortController().signal })
+assert.equal(limitedCites.text.includes('Citing Paper'), true)
+assert.equal(limitedCites.text.includes('Second Citing Paper'), false, 'citations honor the requested limit even if the upstream returns more')
 const prefixedDoi = await scholar.execute({ action: 'citations', work: 'doi:10.1234/test.1', limit: 2 }, { signal: new AbortController().signal })
 assert.equal(prefixedDoi.text.includes('Citing Paper'), true)
 const refOut = await scholar.execute({ action: 'references', work: 'https://doi.org/10.1234/test.1', limit: 5 }, { signal: new AbortController().signal })

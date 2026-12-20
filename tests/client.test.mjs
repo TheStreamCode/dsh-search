@@ -156,4 +156,15 @@ const fromDotenv = render([{
 }, false, '', ''])
 assert.match(fromDotenv, /From project environment/)
 
+const skippedTools = render([{
+  ...payload,
+  tools: [
+    { name: 'quick_search', enabled: true },
+    { name: 'weather', enabled: false, reason: 'conflict' },
+    { name: 'scholar', enabled: false, reason: 'registration-failed' },
+  ],
+}, false, '', ''])
+assert.match(skippedTools, /Skipped: name already registered/)
+assert.match(skippedTools, /Skipped: registration failed/)
+
 console.log('quick search client smoke test: all assertions passed')

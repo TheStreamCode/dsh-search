@@ -362,6 +362,8 @@ window.__ModuleLoader__.load({
               ? `Enter a new ${provider.name} key to replace it`
               : `Paste your ${provider.name} API key`,
             'aria-label': `New ${provider.name} API key`,
+            'aria-invalid': error ? true : undefined,
+            'aria-describedby': error ? `qs-key-error-${provider.id}` : undefined,
             autoComplete: 'off',
             spellCheck: false,
             disabled: saving || !credentialCenter,
@@ -405,7 +407,7 @@ window.__ModuleLoader__.load({
               }, 'Cancel'),
             )
           : null,
-        error ? h('p', { className: 'qs-inline-error', role: 'alert' }, error) : null,
+        error ? h('p', { id: `qs-key-error-${provider.id}`, className: 'qs-inline-error', role: 'alert' }, error) : null,
       )
     }
 
@@ -517,7 +519,13 @@ window.__ModuleLoader__.load({
               (state.tools ?? []).map((tool) => h('li', { key: tool.name, className: 'qs-tool' },
                 h('div', { className: 'qs-tool-head' },
                   h('code', { className: 'qs-tool-name' }, tool.name),
-                  h('span', { className: 'qs-tool-state' }, tool.enabled ? 'Enabled' : 'Disabled in configuration'),
+                  h('span', { className: 'qs-tool-state' }, tool.enabled
+                    ? 'Enabled'
+                    : tool.reason === 'conflict'
+                      ? 'Skipped: name already registered'
+                      : tool.reason === 'registration-failed'
+                        ? 'Skipped: registration failed'
+                        : 'Disabled in configuration'),
                 ),
                 h('p', { className: 'qs-tool-desc' }, TOOL_COPY[tool.name] || ''),
               )),

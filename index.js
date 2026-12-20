@@ -37,16 +37,22 @@ export function apply(ctx, config = {}) {
 
   const disabled = new Set(Array.isArray(config?.disabledTools) ? config.disabledTools.map(String) : [])
   const toolStatus = TOOL_FACTORIES.map(([name]) => ({ name, enabled: !disabled.has(name) }))
+  const statusByName = new Map(toolStatus.map((status) => [status.name, status]))
   for (const [name, factory] of TOOL_FACTORIES) {
     if (disabled.has(name)) continue
+    const status = statusByName.get(name)
     try {
       if (typeof ctx.tools.get === 'function' && ctx.tools.get(name) !== undefined) {
         ctx.logger?.warn?.(`dsh-search: tool "${name}" is already registered; skipping`)
+        status.enabled = false
+        status.reason = 'conflict'
         continue
       }
       ctx.effect(() => ctx.tools.register(factory(runtime)), `dsh-search: ${name} tool`)
     } catch (error) {
       ctx.logger?.warn?.(`dsh-search: could not register tool "${name}" (${error?.message ?? error})`)
+      status.enabled = false
+      status.reason = 'registration-failed'
     }
   }
 

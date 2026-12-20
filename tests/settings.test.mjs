@@ -27,19 +27,31 @@ function createCredentialStore() {
   }
 }
 
-function makeHarness({ credentials, config }) {
-  const state = { providers: [], tools: new Map(), routes: new Map(), warnings: [] }
+function makeHarness({ credentials, config, existing }) {
+  const state = { providers: [], tools: new Map(), routes: new Map(), warnings: [], disposers: [] }
   const ctx = {
     logger: { warn: (message) => state.warnings.push(String(message)), info() {} },
-    web: { registerSearchProvider(provider) { state.providers.push(provider); return () => {} } },
+    web: {
+      registerSearchProvider(provider) {
+        state.providers.push(provider)
+        return () => {
+          const index = state.providers.indexOf(provider)
+          if (index >= 0) state.providers.splice(index, 1)
+        }
+      },
+    },
     tools: {
-      get(name) { return state.tools.get(name) },
-      register(definition) { state.tools.set(definition.name, definition); return () => {} },
+      get(name) { return state.tools.get(name) ?? existing?.[name] },
+      register(definition) { state.tools.set(definition.name, definition); return () => state.tools.delete(definition.name) },
     },
     webServer: {
       register(route) { state.routes.set(route.path, route); return () => state.routes.delete(route.path) },
     },
-    effect(fn) { return fn() },
+    effect(fn) {
+      const dispose = fn()
+      if (typeof dispose === 'function') state.disposers.push(dispose)
+      return dispose
+    },
     get(name) { return name === 'credentials' ? credentials : undefined },
   }
   indexMod.apply(ctx, config)
@@ -216,6 +228,12 @@ try {
 
   await new Promise((resolve) => server.close(resolve))
 
+  assert.equal(state.disposers.length, 4, 'provider, two enabled tools and the route are effect-owned')
+  for (const dispose of state.disposers.splice(0)) dispose()
+  assert.equal(state.providers.length, 0, 'unload removes the search provider')
+  assert.equal(state.tools.size, 0, 'unload removes registered tools')
+  assert.equal(state.routes.size, 0, 'unload removes the settings route')
+
   const invalidated = []
   const invalidateState = { routes: new Map() }
   invalidateState.routes.set('/api/dsh-search', {
@@ -261,6 +279,28 @@ try {
   response = await request(noCenterServer.base, '/settings/keys/tavily', { method: 'DELETE' })
   assert.equal(response.status, 503)
   await new Promise((resolve) => noCenterServer.server.close(resolve))
+
+  // A tool whose name is already registered is skipped and reported as unavailable, not enabled.
+  const conflict = makeHarness({
+    credentials,
+    config: { engines: ['exa', 'ddg'], cacheTtlSeconds: 60 },
+    existing: { weather: { name: 'weather' } },
+  })
+  const conflictServer = await start(conflict)
+  response = await request(conflictServer.base, '/settings')
+  assert.equal(response.status, 200)
+  assert.deepEqual(response.payload.tools.map((tool) => [tool.name, tool.enabled]), [
+    ['quick_search', true],
+    ['weather', false],
+    ['scholar', true],
+  ])
+  assert.equal(response.payload.tools.find((tool) => tool.name === 'weather').reason, 'conflict')
+  assert.equal(conflict.tools.has('weather'), false)
+  assert.ok(conflict.warnings.some((line) => line.includes('tool "weather" is already registered')))
+  await new Promise((resolve) => conflictServer.server.close(resolve))
+  for (const dispose of conflict.disposers.splice(0)) dispose()
+  assert.equal(conflict.providers.length, 0)
+  assert.equal(conflict.routes.size, 0)
 
   console.log('quick search settings tests: all assertions passed')
 } finally {
