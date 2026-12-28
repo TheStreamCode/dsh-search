@@ -53,9 +53,9 @@ Detailed engine order, settings routes and tool behaviour are in [docs/REFERENCE
 
 ## Requirements and compatibility
 
-- DeepSeek Harness `0.3.0-rc.4` (0.3.x); the package declares `engines.dsh: "^0.3.0-rc.4"`.
+- DeepSeek Harness `0.4.0-rc.1` (0.4.x); the package declares `engines.dsh: "^0.4.0-rc.1"`.
 - Node.js 24 or newer; there are no runtime dependencies and no build step.
-- Verified in DSH Desktop on Windows 11. Other hosts and platforms have not been verified.
+- Verified in DSH `0.4.0-rc.1` Web on Windows 11. Other hosts and platforms have not been verified.
 - Network access is required for live search, weather and scholarly metadata. Keys are optional; DuckDuckGo Lite and Bing provide keyless fallback.
 
 ## Configuration

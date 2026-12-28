@@ -9,7 +9,7 @@ tools, limits and files. For install, configuration and troubleshooting, see the
 | --- | --- |
 | Package | `@thestreamcode/dsh-search` |
 | Type | DeepSeek Harness Host + Client plugin bundle |
-| Verified with | DSH `0.3.0-rc.4` Desktop on Windows 11 |
+| Verified with | DSH `0.4.0-rc.1` Web on Windows 11 |
 | Runtime dependencies | None |
 | Network calls | Configured search engines and the weather or scholar endpoints when those tools are used |
 | Sidebar page | **Quick Search**, id `search`, after Translator and Memory |
