@@ -70,7 +70,7 @@ Topic-based academic discovery is left to `web_search`. Platform-specific discov
 - Baidu Qianfan queries are truncated by Baidu to 72 characters (double-width characters count twice), and its recency filter applies to publication dates. Availability, quota and results are governed by Baidu.
 - Bing ignores recency; DuckDuckGo Lite sends its `df` filter but may ignore it or return fewer results in some regions.
 - Tavily recency: undated pages are excluded for `day` and `week`, and may appear for `month` and `year`.
-- Citation coverage depends on OpenAlex; references and citing papers are bounded to the requested limit (1-15).
+- Citation coverage depends on OpenAlex; references and citing papers are bounded to the requested limit (1-15). A DOI URL with malformed percent-encoding is rejected with a `scholar:` error instead of a raw `URIError`.
 - Weather data is provided as-is by Open-Meteo; the forecast is 1-7 days.
 - Returned web content is external and untrusted; tools label it as data, not instructions.
 - Since DSH 0.3.0-rc.2 the built-in Chat preset offers only `web_search` and `web_fetch`; `quick_search`, `weather` and `scholar` are available in Standard mode or in any preset and scope that includes them, not in Chat.

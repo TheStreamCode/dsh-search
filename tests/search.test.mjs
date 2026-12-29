@@ -504,6 +504,7 @@ assert.equal(refOut.text.includes('Reference Three (2021)'), true)
 assert.ok(refOut.text.indexOf('Reference Two') < refOut.text.indexOf('Reference Three'), 'reference order preserved')
 const titleOut = await scholar.execute({ action: 'citations', work: 'Main Work', limit: 2 }, { signal: new AbortController().signal })
 assert.equal(titleOut.text.includes('Citing Paper'), true)
+await assert.rejects(() => scholar.execute({ action: 'citations', work: 'https://doi.org/10.1234/%E0%A4%A' }, { signal: new AbortController().signal }), /scholar: DOI URL contains malformed percent-encoding/)
 await assert.rejects(() => scholar.execute({ action: 'citations', work: 'Missing' }, { signal: new AbortController().signal }), /no OpenAlex work matched/)
 await assert.rejects(() => scholar.execute({ action: 'nope', work: 'x' }, { signal: new AbortController().signal }), /action must be/)
 

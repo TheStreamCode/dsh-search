@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project uses [Semantic Versioning](https://semver.org/).
 
+## [1.3.1] - 2026-12-29
+
+### Fixed
+
+- `scholar` now rejects a DOI URL with malformed percent-encoding using a clear `scholar:` error instead of a raw `URIError` from `decodeURIComponent`.
+
+### Changed
+
+- Removed the unnecessary `dsh.client.immediately` stage-one prefetch so the client bundle can run under DSH script isolation.
+- Added `AGENTS.md`, `CODE_OF_CONDUCT.md`, `SUPPORT.md`, `TRADEMARKS.md` and `.editorconfig` to the npm package, so `npm run validate` passes from the unpacked tarball and the README document links resolve on npm.
+
 ## [1.3.0] - 2026-12-28
 
 ### Changed
